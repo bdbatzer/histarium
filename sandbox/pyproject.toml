@@ -1,0 +1,60 @@
+[project]
+name = "sandbox"
+version = "0.1.0"
+description = "Sandbox container: session runner, cage launcher, Landlock and process-hardening primitives"
+requires-python = ">=3.12"
+dependencies = [
+    # Pinned exactly: the runner's HTTP/WebSocket server. Update with `uv lock --upgrade-package aiohttp`.
+    "aiohttp==3.14.1",
+    # Pinned exactly: the runner channel's AEAD and HKDF (shared_data/runner_auth.py). Hash-locked in uv.lock.
+    "cryptography==49.0.0",
+    "pydantic>=2.10.0",
+]
+
+[tool.uv]
+exclude-newer = "2026-06-21T12:00:00Z"
+
+[project.optional-dependencies]
+test = [
+    "mypy>=1.19.1",
+    "pytest>=9.0",
+    "pytest-asyncio>=1.1.0",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.15.2",
+    "vulture>=2.14",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["src", ".."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = []
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+explicit_package_bases = true
+strict_optional = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_return_any = false
+warn_redundant_casts = true
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.vulture]
+min_confidence = 80
+paths = ["src"]

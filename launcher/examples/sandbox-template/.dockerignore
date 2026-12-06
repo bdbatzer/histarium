@@ -1,0 +1,4 @@
+# Never in the image build context (the launcher's check requires this file and the sandbox.yaml line).
+sandbox.yaml
+.dockerignore
+.git

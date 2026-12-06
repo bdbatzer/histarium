@@ -1,0 +1,27 @@
+# A new sandbox: copy this folder to /srv/histarium/sandboxes/<name>/ (docs/admin-guide.md, section 7),
+# set name and workspace to <name>, then check it:
+#   sudo /opt/histarium/launcher/.venv/bin/python -P -m histarium_launcher check <name>
+# The schema and every rule: shared_data/definitions.py. Unknown keys are refused.
+name: example                       # must equal the folder name
+workspace: example                  # the folder under /srv/histarium/workspaces (owned by uid 1000)
+harnesses: [claude-code]            # claude-code, codex, antigravity; decides which model providers are reachable
+image: histarium-sandbox-example:latest   # built locally from the Dockerfile in this folder
+extra_domains: []                   # exact hostnames reachable on 443 through the control plane; trusted data sinks
+limits: {memory_mib: 4096, cpus: 2, pids: 1024}
+# Required, no default: a frozen sandbox (Emergency freeze, or a stop_sandbox rule below) that is not resumed
+# within this many minutes (1 to 10080) is shut down: container destroyed, tokens revoked, run sealed.
+security: {freeze_timeout_minutes: 60}
+# Optional: the author and committer of the agents' commits (.git/config is read-only in the sandbox).
+# git_identity: {name: Example Agents, email: example-agents@example.com}
+# The only secret rules there are; a request matching one is refused (block), warned about or stops the
+# sandbox. Anything not covered may leave the sandbox unnoticed.
+secret_rules:
+  - name: anthropic-key
+    action: block
+    regex: 'sk-ant-[a-z]{2,8}[0-9]{2}-[A-Za-z0-9_-]{20,256}'
+  - name: aws-access-key
+    action: block
+    regex: 'AKIA[0-9A-Z]{16}'
+  - name: private-key
+    action: block
+    regex: '-----BEGIN [A-Z ]{0,32}PRIVATE KEY-----'

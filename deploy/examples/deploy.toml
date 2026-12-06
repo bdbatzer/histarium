@@ -1,0 +1,22 @@
+# /etc/histarium/deploy.toml — every key is optional and shown with its default. Unknown keys are errors.
+# Used by: sudo python3 -m deploy [--config /etc/histarium/deploy.toml] build|up|down|logs|enroll|compose
+# Three containers from one image (roadmap step 4c): histarium-operator, histarium-proxy, histarium-gitlog. Their host
+# paths are fixed (deploy/AGENTS.md); the launcher checks each container's mounts against exactly those.
+
+project_name = "histarium"                         # Compose project; networks <name>-operator and <name>-egress
+image = "histarium-control-plane:latest"           # the one control-plane image all three run
+sandbox_base_image = "histarium-sandbox-base:latest"
+operator_uid = 10001                             # the three uids differ, are not root, and equal [uids] in
+proxy_uid = 10002                                #   /etc/histarium/control-plane.toml (`up` compares them)
+gitlog_uid = 10003
+cp_group = "histarium-cp"                          # operator only: launcher socket, runner secrets, attachments, sockets
+proxy_group = "histarium-proxy"                    # proxy and operator: config, API keys, the shared directory
+gitlog_group = "histarium-gitlog"                  # git worker: the jobs directory
+# cp_gid = 999                                   # set to skip a group-name lookup (also proxy_gid, gitlog_gid)
+operator_bind = "127.0.0.1"                      # loopback only (Lima forwards it to the Mac; Tailscale Serve on the server)
+operator_port = 8090                             # host port; the operator origin must use it
+
+operator_memory = "2g"
+proxy_memory = "2g"
+gitlog_memory = "1536m"
+pids_limit = 512

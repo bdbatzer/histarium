@@ -1,0 +1,104 @@
+# /etc/histarium/control-plane.toml — every key is optional and shown with its default.
+# Unknown keys are errors. HISTARIUM_CP_CONFIG overrides the path.
+
+# Read by the operator and proxy containers (deploy mounts it into both; the git worker has none).
+state_dir = "/var/lib/histarium"                  # operator: state.db, access.db, activity/, credentials/
+runs_dir = "/var/lib/histarium-runs"              # operator: recorded runs; its own filesystem (deploy up checks)
+shared_dir = "/var/lib/histarium-shared"          # operator writes, proxy reads: access.db, credentials/ (sign-ins)
+rpc_socket = "/var/lib/histarium-shared/operator.sock"   # the operator's RPC for the proxy
+proxy_state_dir = "/var/lib/histarium-proxy"      # proxy: activity/, userinfo-ca/ (its CA key never leaves it)
+relay_socket = "/var/lib/histarium-proxy/relay/relay.sock"   # the proxy's runner relay for the operator
+gitlog_jobs_dir = "/var/lib/histarium-gitlog/jobs"           # confined .git copies, read-only in the git worker
+gitlog_socket = "/var/lib/histarium-gitlog/run/gitlog.sock"  # the git worker's socket
+definitions_root = "/srv/histarium/sandboxes"     # <project>/sandbox.yaml, mounted read-only
+workspace_root = "/srv/histarium/workspaces"      # mounted read-only (definitions are checked against it)
+credentials_dir = "/etc/histarium/credentials"    # anthropic.env, openai.env (Google: sign-in only); never in a sandbox
+launcher_socket = "/run/histarium/launcher.sock"
+runner_secrets_dir = "/run/histarium/runner-secrets"
+attachments_root = "/srv/histarium/attachments"   # <sandbox>/ made by the launcher (group histarium-cp); rw
+runner_url_template = "http://histarium-sbx-{sandbox}:7000"
+network_binding = true                          # bind sandbox traffic to its own network (keep on)
+allow_http_upstreams = false                    # only for local testing against a fake provider
+
+[uids]                                          # each container's host uid; every local socket checks them
+operator = 10001
+proxy = 10002
+gitlog = 10003
+
+[sandbox_facing]
+host = "0.0.0.0"
+port = 8080
+max_body_bytes = 12582912                       # at most 12 MiB: one recorder blob, so no request text is ever cut
+requests_per_minute = 240                       # per harness session
+auth_failures_per_minute = 60                   # per peer address
+max_tunnels_per_sandbox = 64
+tunnel_idle_timeout_seconds = 300.0
+connect_timeout_seconds = 10.0
+request_head_timeout_seconds = 10.0
+upstream_read_timeout_seconds = 600.0
+watch_interval_seconds = 0.2                    # revocation reaches open streams within this
+# Required (no default): the bytes of in-flight model replies the proxy may hold in memory for one frozen sandbox
+# until Resume. Beyond it the reply is closed, recorded with what was read (marked discarded) and reported.
+max_held_bytes_per_sandbox = 67108864           # 64 MiB
+
+[operator]
+host = "egress"                                 # the egress-network address only (never a sandbox network)
+port = 8090
+# The exact origin the browser uses. http is allowed only for localhost (a secure context).
+# Behind Tailscale Serve: origin = "https://<host>.<tailnet>.ts.net", rp_id = "<host>.<tailnet>.ts.net".
+origin = "http://localhost:8090"
+rp_id = "localhost"                             # passkeys are bound to it; changing it means enrolling again
+rp_name = "Histarium"
+session_idle_minutes = 120.0
+session_absolute_hours = 12.0
+check_host = true                               # Host header must be the origin's host (DNS rebinding)
+
+[files]
+diff_input_max_bytes = 2097152
+diff_input_max_lines = 10000
+git_log_timeout_seconds = 10.0
+
+[approvals]
+egress_ttl_seconds = 300.0                      # a held CONNECT waits this long (max 3600)
+poll_interval_seconds = 0.25
+
+[providers.anthropic]
+upstream = "https://api.anthropic.com"
+
+# Codex with the control plane's own ChatGPT login (<state_dir>/credentials/openai-chatgpt.json, made by
+# signing in from "New session" in the UI). With openai.env (OPENAI_API_KEY=) there is no sign-in.
+[chatgpt]
+upstream = "https://chatgpt.com/backend-api/codex"   # Codex's Responses route of the ChatGPT backend
+issuer = "https://auth.openai.com"                   # device-code sign-in (codex login --device-auth)
+token_url = "https://auth.openai.com/oauth/token"   # code exchange and refreshes, from the control plane only
+client_id = "app_EMoamEEZ73f0CkXaXp7hrann"           # the Codex CLI's OAuth client id
+status_url = "https://chatgpt.com/backend-api/wham/usage"   # the status check (spends no model tokens)
+refresh_margin_seconds = 300.0
+refresh_timeout_seconds = 30.0
+
+# Claude Code with the control plane's own Claude sign-in (<state_dir>/credentials/anthropic-oauth.json, made
+# by signing in from "New session": the OAuth flow of `claude setup-token`). With anthropic.env
+# (ANTHROPIC_API_KEY=) there is no sign-in.
+[anthropic_login]
+authorize_url = "https://claude.com/cai/oauth/authorize"
+token_url = "https://platform.claude.com/v1/oauth/token"
+redirect_uri = "https://platform.claude.com/oauth/code/callback"   # shows the code the operator pastes back
+client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"                # Claude Code's OAuth client id
+scope = "user:inference"
+expires_in_seconds = 31536000
+
+# Antigravity CLI with the control plane's own Google sign-in (<state_dir>/credentials/google-oauth.json, made by
+# signing in from "New session": the PKCE flow agy 1.5.23 runs; the operator pastes back the code the redirect page
+# shows). There is no API-key mode for Google. client_id and client_secret are agy's public installed-app client.
+[google_login]
+authorize_url = "https://accounts.google.com/o/oauth2/v2/auth"
+token_url = "https://oauth2.googleapis.com/token"
+redirect_uri = "https://antigravity.google/oauth-callback"
+client_id = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+client_secret = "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"   # public: embedded in every copy of agy
+scope = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/aicode openid"
+refresh_margin_seconds = 300.0
+refresh_timeout_seconds = 30.0
+
+[providers.google]
+upstream = "https://daily-cloudcode-pa.googleapis.com"   # Code Assist (v1internal), agy's default host

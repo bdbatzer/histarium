@@ -1,0 +1,48 @@
+# AppArmor profile for Histarium sandbox containers (loaded on the host; the launcher runs every
+# sandbox with --security-opt apparmor=histarium-sandbox and verifies it after start).
+#
+# Why not Docker's docker-default: on hosts where container processes get a stacked label
+# (for example "docker-default//&unconfined" on Ubuntu 26.10), docker-default's
+# "signal peer=docker-default" rule no longer matches, so the session runner cannot signal
+# (interrupt, stop, kill) the harness processes it started. This profile allows signals between
+# sandbox processes under either label and from the container runtime, and denies ptrace
+# outright (Landlock also scopes it).
+#
+# Install: sudo install -m 0644 deploy/apparmor/histarium-sandbox /etc/apparmor.d/histarium-sandbox
+#          sudo apparmor_parser -r -W /etc/apparmor.d/histarium-sandbox
+#include <tunables/global>
+
+profile histarium-sandbox flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  network inet,
+  network inet6,
+  network unix,
+  network netlink,
+  file,
+  umount,
+
+  # Signals: between sandbox processes (plain or stacked label) and from the container runtime.
+  signal (send,receive) peer=histarium-sandbox,
+  signal (send,receive) peer=histarium-sandbox//&unconfined,
+  signal (receive) peer=unconfined,
+
+  # No ptrace of anything (Landlock also scopes this).
+  deny ptrace,
+
+  deny mount,
+  deny pivot_root,
+  deny /proc/sys/kernel/{?,??,[^s][^h][^m]**} wklx,
+  deny /proc/sysrq-trigger rwklx,
+  deny /proc/kcore rwklx,
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9/]*}/** w,
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+}

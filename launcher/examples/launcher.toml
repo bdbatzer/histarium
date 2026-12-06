@@ -1,0 +1,58 @@
+# /etc/histarium/launcher.toml — every key except seccomp_profile_sha256 is optional and
+# shown with its default. Unknown keys are errors. The five roots must be absolute
+# and must not be equal to or nested inside each other.
+
+definitions_root = "/srv/histarium/sandboxes"     # <project>/sandbox.yaml (admin-owned)
+workspace_root = "/srv/histarium/workspaces"      # <workspace>/ mounted rw at /workspace
+attachments_root = "/srv/histarium/attachments"   # <project>/ mounted ro at /attachments
+harness_state_root = "/srv/histarium/harness-state"  # <project>/ (uid 1000) mounted rw at /harness-state
+runner_secrets_dir = "/run/histarium/runner-secrets"
+
+seccomp_profile = "/etc/histarium/seccomp.json"   # copy of deploy/seccomp.json
+# Required, no default: sha256 of the profile file (shasum -a 256 / sha256sum). Re-checked before every
+# start; update it whenever the profile changes. This value matches deploy/seccomp.json in this repo.
+seccomp_profile_sha256 = "887dc17bde0007caec5f79b3522903c09e332ff0da9d9c61ba68c921fac03535"
+socket_path = "/run/histarium/launcher.sock"
+docker_binary = "/usr/bin/docker"
+
+# The control plane is two containers (deploy runs both). Only the proxy is ever attached to a sandbox network
+# (alias control-plane); the operator holds this socket and the runner secrets and is never attached. Before
+# every start each is checked against its contract: exactly its uid below with a non-zero primary gid (the
+# proxy's not control_plane_group), all capabilities dropped, unprivileged, no-new-privileges, seccomp not
+# unconfined, its AppArmor profile below, its own pid/ipc/user namespaces, no host network, no devices,
+# read-only root, --init, exactly its mounts below, the operator (only) in control_plane_group. The uid checks
+# assume nothing else on the host runs as these uids and Docker does no userns remapping.
+proxy_container = "histarium-proxy"
+operator_container = "histarium-operator"
+control_plane_group = "histarium-cp"              # socket, runner secrets and attachments group (operator only)
+proxy_uid = 10002                               # required: deploy.toml proxy_uid
+operator_uid = 10001                            # required: deploy.toml operator_uid; the only peer that may thaw
+proxy_apparmor_profile = "histarium-proxy"        # deploy/apparmor/histarium-proxy, loaded on the host
+operator_apparmor_profile = "histarium-operator"  # deploy/apparmor/histarium-operator
+
+stop_timeout_seconds = 10                       # SIGTERM grace before SIGKILL on stop (max 60)
+require_isolated_gateway = true                 # false = run on Docker < 28 (logs SECURITY warnings)
+allowed_peer_uids = []                          # e.g. [10001] = the operator container's host uid
+allow_root_peer = false                         # peer uid 0 is refused unless true
+
+# Each container's bind mounts (host path = container path) -> ro/rw; anything else refuses a start. The proxy's
+# may never include a launcher root, the socket's directory or the Docker socket. Defaults match deploy.
+[proxy_mounts]
+"/var/lib/histarium-shared" = "ro"                # access.db, sign-ins, the operator's RPC socket
+"/var/lib/histarium-proxy" = "rw"                 # its logs and its runner relay socket
+"/etc/histarium/credentials" = "ro"
+"/etc/histarium/control-plane.toml" = "ro"
+
+[operator_mounts]
+"/var/lib/histarium" = "rw"
+"/var/lib/histarium-runs" = "rw"                  # recorded runs, their own filesystem
+"/var/lib/histarium-shared" = "rw"
+"/var/lib/histarium-proxy/relay" = "ro"
+"/var/lib/histarium-gitlog/jobs" = "rw"
+"/var/lib/histarium-gitlog/run" = "ro"
+"/run/histarium" = "ro"
+"/srv/histarium/sandboxes" = "ro"
+"/srv/histarium/workspaces" = "ro"
+"/srv/histarium/attachments" = "rw"
+"/etc/histarium/credentials" = "ro"
+"/etc/histarium/control-plane.toml" = "ro"

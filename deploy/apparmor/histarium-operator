@@ -1,0 +1,60 @@
+# AppArmor profile for the Histarium operator container (histarium-operator: supervisor, state store, operator API,
+# the RPC socket for the proxy). Loaded on the host; deploy's Compose runs the container with security_opt
+# apparmor=histarium-operator, and `deploy up` refuses to start until all three control-plane profiles are loaded
+# (histarium-operator, histarium-proxy, histarium-gitlog).
+#
+# Why not Docker's docker-default: on hosts where container processes get a stacked label (for example
+# "docker-default//&unconfined" on Ubuntu 26.10), docker-default's "signal peer=docker-default" rule no longer
+# matches, so on `docker restart` tini (the container's init) could not forward SIGTERM ("Unexpected error when
+# forwarding signal: 'Permission denied'"). Signals between the container's processes under either label and
+# from the container runtime are allowed; ptrace is denied outright.
+#
+# What the operator needs: TCP (the operator port; upstream providers for sign-in and status checks), Unix
+# sockets (the launcher socket, its RPC socket, the proxy's runner relay, the git worker's socket, asyncio),
+# netlink (interface discovery in netinfo.py), exec of its own Python diff worker, signals to it.
+# What it never needs: the proxy's own state (/var/lib/histarium-proxy, except connecting to the relay socket), in
+# particular its userinfo CA key (/var/lib/histarium-proxy/userinfo-ca).
+#
+# Install: sudo install -m 0644 deploy/apparmor/histarium-operator /etc/apparmor.d/histarium-operator
+#          sudo apparmor_parser -r -W /etc/apparmor.d/histarium-operator
+#include <tunables/global>
+
+profile histarium-operator flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  network inet,
+  network inet6,
+  network unix,
+  network netlink,
+  file,
+  umount,
+
+  # Signals: between the container's processes (plain or stacked label) and from the container runtime.
+  signal (send,receive) peer=histarium-operator,
+  signal (send,receive) peer=histarium-operator//&unconfined,
+  signal (receive) peer=unconfined,
+
+  # No ptrace of anything.
+  deny ptrace,
+
+  # The proxy's logs are not the operator's to read (only its relay socket is used, from relay/), nor the key of its
+  # userinfo CA (Antigravity's token check, which only the proxy may sign with).
+  deny /var/lib/histarium-proxy/activity/** rwklx,
+  deny /var/lib/histarium-proxy/userinfo-ca/** rwklx,
+
+  deny mount,
+  deny pivot_root,
+  deny /proc/sys/kernel/{?,??,[^s][^h][^m]**} wklx,
+  deny /proc/sysrq-trigger rwklx,
+  deny /proc/kcore rwklx,
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9/]*}/** w,
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+}

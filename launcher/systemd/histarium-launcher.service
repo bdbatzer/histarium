@@ -1,0 +1,74 @@
+# Histarium sandbox launcher: the only Histarium component with Docker access.
+# Install: see docs/admin-guide.md, section 3. Paths below assume the repo at /opt/histarium
+# and the default launcher.toml roots; keep ReadWritePaths in sync with it.
+[Unit]
+Description=Histarium sandbox launcher
+Documentation=file:///opt/histarium/docs/admin-guide.md
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+# Root is needed to start the placeholder helper as the workspace owner
+# (setuid/setgid in the child), to read workspaces owned by uid 1000 and to set
+# group ownership; access to docker.sock is root-equivalent anyway.
+# Capabilities are cut down to exactly what that needs.
+# Runs as root (systemd's default). Do NOT add an explicit User=root: with it set, the
+# placeholder child's switch to the workspace owner (setuid/setgid) fails with EPERM.
+Group=histarium-cp
+# The venv holds the launcher and its copy of shared_data (uv sync --no-editable); no PYTHONPATH.
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=HOME=/var/lib/histarium-launcher
+Environment=DOCKER_CONFIG=/var/lib/histarium-launcher/docker
+ExecStart=/opt/histarium/launcher/.venv/bin/python -P -m histarium_launcher --config /etc/histarium/launcher.toml
+Restart=on-failure
+RestartSec=2
+# Stopping the launcher never stops sandboxes: containers belong to dockerd.
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0022
+# Idle connections are cheap and time out after 5 s; leave headroom so they can never exhaust fds.
+LimitNOFILE=65536
+
+# /run/histarium holds the socket (0660 root:histarium-cp) and runner-secrets/.
+# Preserve it across restarts: the control plane bind-mounts the directory,
+# and a recreated directory would leave that mount pointing at a dead inode.
+RuntimeDirectory=histarium histarium/runner-secrets
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+StateDirectory=histarium-launcher
+StateDirectoryMode=0700
+
+# Filesystem: read-only everywhere except what the launcher writes.
+ProtectSystem=strict
+ReadWritePaths=/srv/histarium/workspaces /srv/histarium/attachments /srv/histarium/harness-state
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+# Process hardening.
+NoNewPrivileges=yes
+# No CAP_FOWNER: the launcher only chmods files it owns.
+CapabilityBoundingSet=CAP_CHOWN CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Only Unix sockets: the launcher socket and docker.sock. No IP networking.
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

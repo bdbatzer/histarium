@@ -1,0 +1,11 @@
+.git/
+.uv_cache/
+**/.venv/
+**/__pycache__/
+**/.mypy_cache/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.coverage
+worktrees/
+shared_data/tests/
+**/node_modules/

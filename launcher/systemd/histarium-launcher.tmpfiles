@@ -1,0 +1,14 @@
+# systemd-tmpfiles entry for the launcher's runtime directory. Install as
+# /etc/tmpfiles.d/histarium-launcher.conf (docs/admin-guide.md, section 3.4).
+#
+# The operator container bind-mounts /run/histarium. After a reboot Docker restarts that container
+# ("restart: unless-stopped") as soon as docker.service is up, which can be before the launcher has started
+# and made the directory; Docker then refuses the mount ("open /run/histarium: no such file or directory")
+# and the container stays down. systemd-tmpfiles-setup.service runs early in boot, before docker.service, so
+# the directory always exists in time. Owner, group and modes match what the unit's RuntimeDirectory= sets
+# and what the launcher checks (root-owned, not group- or world-writable; runner-secrets 0750); the launcher
+# then creates its socket in this same directory, so the operator's mount sees it.
+#
+# Type Path                           Mode User Group        Age
+d      /run/histarium                 0750 root histarium-cp -
+d      /run/histarium/runner-secrets  0750 root histarium-cp -

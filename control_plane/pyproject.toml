@@ -1,0 +1,58 @@
+[project]
+name = "control-plane"
+version = "0.1.0"
+description = "Histarium control plane: sandbox-facing proxies, session supervisor and operator process"
+requires-python = ">=3.12"
+dependencies = [
+    # Pinned exactly, like the runner's: the sandbox-facing server, the upstream client and the runner client.
+    "aiohttp==3.14.1",
+    # Pinned exactly: the runner channel's AEAD and HKDF (shared_data/runner_auth.py); webauthn needs it too.
+    "cryptography==49.0.0",
+    "dulwich==1.2.6",
+    "fastapi>=0.115.0",
+    "pydantic>=2.10.0",
+    "pyyaml>=6.0",
+    "uvicorn[standard]>=0.32.0",
+    "webauthn==2.8.0",
+]
+
+[tool.uv]
+exclude-newer = "2026-06-21T12:00:00Z"
+
+[project.optional-dependencies]
+test = [
+    "httpx>=0.27.0",
+    "mypy>=1.19.1",
+    "pytest>=9.0.2",
+    "pytest-asyncio>=1.3.0",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.15.2",
+    "vulture>=2.14",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = [".", "..", "tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = []
+
+[tool.mypy]
+python_version = "3.12"
+strict_optional = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_return_any = false
+warn_redundant_casts = true
+
+[tool.vulture]
+min_confidence = 80
+paths = ["src"]
+# Protocol stub parameters are documentation, not real dead code
+ignore_names = ["response_body"]

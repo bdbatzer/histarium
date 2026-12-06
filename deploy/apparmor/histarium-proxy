@@ -1,0 +1,64 @@
+# AppArmor profile for the Histarium proxy container (histarium-proxy: model proxy, CONNECT forward proxy, the secret
+# rules and the credential tripwire, the runner relay). This is the container that parses untrusted sandbox
+# traffic, so besides the mounts (only what it needs, the shared directory read-only) this profile denies the
+# operator's paths outright: code execution here must not reach operator authority even if a mount were added
+# by mistake. Loaded on the host; deploy runs the container with security_opt apparmor=histarium-proxy.
+#
+# Signals and ptrace as in histarium-operator (tini under a stacked label; no ptrace).
+#
+# What the proxy needs: TCP (port 8080 on every sandbox network, upstream providers, the forward proxy's
+# destinations, the runners on port 7000 for the relay), Unix sockets (its relay socket, the operator's RPC
+# socket, asyncio), netlink (interface discovery in netinfo.py). It runs no subprocess.
+#
+# Install: sudo install -m 0644 deploy/apparmor/histarium-proxy /etc/apparmor.d/histarium-proxy
+#          sudo apparmor_parser -r -W /etc/apparmor.d/histarium-proxy
+#include <tunables/global>
+
+profile histarium-proxy flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  network inet,
+  network inet6,
+  network unix,
+  network netlink,
+  file,
+  umount,
+
+  signal (send,receive) peer=histarium-proxy,
+  signal (send,receive) peer=histarium-proxy//&unconfined,
+  signal (receive) peer=unconfined,
+
+  deny ptrace,
+
+  # Operator authority: the state store and runs, the launcher socket and runner secrets, the definitions,
+  # workspaces and attachments, the git worker's directories. Never, whatever is mounted.
+  deny /var/lib/histarium/** rwklx,
+  deny /var/lib/histarium-runs/** rwklx,
+  deny /run/histarium/** rwklx,
+  deny /srv/histarium/** rwklx,
+  deny /var/lib/histarium-gitlog/** rwklx,
+  # What the operator shares is read-only here (the access snapshot, the sign-ins); only its RPC socket may be
+  # connected to. The snapshot is opened immutable (no locks, no journal), so not even a lock is allowed on it:
+  # the proxy can never hold up the operator's writes (review H2).
+  deny /var/lib/histarium-shared/access.db* wkl,
+  deny /var/lib/histarium-shared/credentials/** wkl,
+  # The proxy runs no program but its own interpreter.
+  deny /usr/bin/{sh,bash,dash,busybox,git,curl,wget} x,
+  deny /bin/{sh,bash,dash,busybox} x,
+
+  deny mount,
+  deny pivot_root,
+  deny /proc/sys/kernel/{?,??,[^s][^h][^m]**} wklx,
+  deny /proc/sysrq-trigger rwklx,
+  deny /proc/kcore rwklx,
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9/]*}/** w,
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+}

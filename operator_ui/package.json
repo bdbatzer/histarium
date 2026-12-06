@@ -1,0 +1,33 @@
+{
+  "name": "histarium-operator-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Operator web UI for the Histarium control plane (built into control_plane/src/operator_app/static)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check:dist": "node scripts/check-dist.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "preact": "11.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "26.6.6",
+    "@types/ws": "8.18.2",
+    "happy-dom": "21.0.4",
+    "typescript": "7.0.2",
+    "vite": "7.3.8",
+    "vitest": "3.2.7",
+    "ws": "8.23.0"
+  }
+}

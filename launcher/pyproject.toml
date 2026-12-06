@@ -1,0 +1,76 @@
+[project]
+name = "histarium-launcher"
+version = "0.1.0"
+description = "Host sandbox launcher: the only holder of Docker access; six fixed actions over a Unix socket"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.10.0",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+histarium-launcher = "histarium_launcher.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# The wheel carries the launcher and a copy of the shared contracts, so the
+# service runs from its venv without PYTHONPATH pointing into the repo.
+[tool.hatch.build.targets.wheel]
+packages = ["src/histarium_launcher"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../shared_data" = "shared_data"
+
+[tool.uv]
+exclude-newer = "2026-06-21T12:00:00Z"
+
+[project.optional-dependencies]
+test = [
+    "mypy>=1.19.1",
+    "pytest>=9.0",
+    "pytest-asyncio>=1.1.0",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.15.2",
+    "vulture>=2.14",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["src", ".."]
+markers = [
+    "docker: needs a real Docker engine; skipped unless HISTARIUM_LAUNCHER_DOCKER_TESTS=1",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["src", "tests", ".."]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = []
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src:.."
+explicit_package_bases = true
+strict_optional = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_return_any = false
+warn_redundant_casts = true
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.vulture]
+min_confidence = 80
+paths = ["src"]
