@@ -1123,7 +1123,7 @@ test("the header: the sandbox and its live run, icon-and-label tabs, icon-only S
   await expect(power).toHaveText("");
   await expect(power.locator("svg[data-icon=power]")).toHaveCount(1);
   await expect(freeze.locator("svg[data-icon=pause]")).toHaveCount(1);
-  await expect(freeze).toHaveCSS("background-color", "rgb(176, 0, 32)");
+  await expect(freeze).toHaveCSS("background-color", "rgb(143, 42, 28)");
   // The player has its own line on Agent graph, File changes and Commits, never on Terminals.
   await expect(player(page)).toHaveCount(0);
   for (const name of ["Agent graph", "File changes", "Commits"]) {
@@ -1228,7 +1228,7 @@ test("the security bar: one line, N new, red for an unseen warning, remembered; 
   await expect(bar).toHaveAttribute("aria-expanded", "false");
   await expect(bar).toContainText("Security events · 3 new");
   await expect(bar).toContainText("Secret rule aws-key matched");
-  await expect(bar).toHaveCSS("background-color", "rgb(176, 0, 32)");
+  await expect(bar).toHaveCSS("background-color", "rgb(143, 42, 28)");
   expect((await bar.boundingBox())!.height).toBeLessThan(40);
   await bar.click();
   await expect(strip.locator(".event")).toHaveCount(3);
@@ -1236,7 +1236,7 @@ test("the security bar: one line, N new, red for an unseen warning, remembered; 
   await strip.getByRole("button", { name: "Collapse the security events" }).click();
   await expect(bar).toContainText(/^▲ Security events/);
   await expect(bar).not.toContainText("new");
-  await expect(bar).not.toHaveCSS("background-color", "rgb(176, 0, 32)");
+  await expect(bar).not.toHaveCSS("background-color", "rgb(143, 42, 28)");
   // Remembered across a reload, with what was seen.
   await page.reload();
   await expect(bar).toHaveAttribute("aria-expanded", "false");
@@ -1245,10 +1245,10 @@ test("the security bar: one line, N new, red for an unseen warning, remembered; 
   await mock(page, "emit", securityEvent(10, "info", "Sandbox started again"));
   await expect(bar).toContainText("Security events · 1 new");
   await expect(bar).toContainText("Sandbox started again");
-  await expect(bar).not.toHaveCSS("background-color", "rgb(176, 0, 32)");
+  await expect(bar).not.toHaveCSS("background-color", "rgb(143, 42, 28)");
   await mock(page, "emit", securityEvent(11, "warning", "Connection to example.org:443 refused"));
   await expect(bar).toContainText("Security events · 2 new");
-  await expect(bar).toHaveCSS("background-color", "rgb(176, 0, 32)");
+  await expect(bar).toHaveCSS("background-color", "rgb(143, 42, 28)");
   // Expanded is remembered too.
   await bar.click();
   await page.reload();

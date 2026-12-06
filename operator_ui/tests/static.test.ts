@@ -52,8 +52,9 @@ describe("built output (committed under control_plane/src/operator_app/static)",
     const css = readFileSync(join(staticDir, "app.css"), "utf8");
     expect(css).not.toMatch(/https?:\/\//);
     const fonts = readdirSync(join(staticDir, "fonts"));
-    expect(fonts).toContain("OFL-IBM-Plex-Sans.txt");
-    expect(fonts).toContain("OFL-IBM-Plex-Mono.txt");
+    for (const family of ["Cormorant-SC", "Cormorant-Garamond", "Oswald", "IBM-Plex-Sans-Condensed", "IBM-Plex-Mono"]) {
+      expect(fonts).toContain(`OFL-${family}.txt`);
+    }
     for (const [, name] of css.matchAll(/url\(\/static\/fonts\/([^)]+)\)/g)) expect(fonts).toContain(name);
   });
 

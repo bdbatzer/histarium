@@ -228,7 +228,7 @@ async def test_ui_shell_and_security_headers(env: OperatorEnv) -> None:
     index = await env.client.get("/")
     assert index.status_code == 200 and 'src="/static/app.js"' in index.text
     assert "<script>" not in index.text and "<style" not in index.text  # no inline script or style
-    assert (await env.client.get("/static/fonts/ibm-plex-sans-latin-400-normal.woff2")).status_code == 200
+    assert (await env.client.get("/static/fonts/cormorant-garamond-latin-500-normal.woff2")).status_code == 200
     for response in (index, await env.client.get("/static/app.js"), await env.client.get("/api/sandboxes")):
         headers = response.headers
         assert headers["content-security-policy"] == CONTENT_SECURITY_POLICY
