@@ -23,13 +23,51 @@ SHOTS=1 npx playwright test e2e/screenshots.spec.ts   # refresh docs/ui-screensh
 node scripts/icons.mjs   # re-render the PNG app icons from public/icons/icon.svg (committed)
 ```
 
-`public/` also holds the web app manifest (`manifest.webmanifest`: `display: standalone`, start and scope `/`, black
-theme) and its icons (`icons/icon.svg` and the PNGs made from it), so the operator page can be added to a phone's home
+`public/` also holds the web app manifest (`manifest.webmanifest`: `display: standalone`, start and scope `/`,
+Darkroom's warm black `#14110d` as its theme and background colour, since a manifest has only one) and its icons (`icons/icon.svg` and the PNGs made from it), so the operator page can be added to a phone's home
 screen. They are plain same-origin static files under `/static/`, so the CSP is unchanged (`manifest-src` falls back to
-`default-src 'self'`); `index.html` links them and sets the light and dark `theme-color`.
+`default-src 'self'`); `index.html` links them and sets the light and dark `theme-color` (Scriptorium's parchment `#efe2c6`, Darkroom's
+`#14110d`). The icon is still the black square with a white H.
 
-All dependencies are pinned exactly (`package.json`, `package-lock.json`). Fonts: IBM Plex Sans 400/600/700
-and Mono 400/700 (latin subset, SIL OFL; licenses next to the files in `public/fonts/`).
+All dependencies are pinned exactly (`package.json`, `package-lock.json`). Fonts (`public/fonts/`, latin subset
+woff2 from the Fontsource packages of the Google Fonts releases, all SIL OFL 1.1; each family's licence is next to the
+files as `OFL-<family>.txt`, and `tests/static.test.ts` checks they ship): Cormorant SC 600/700 and Cormorant Garamond
+500/600/700 (Scriptorium), Oswald 500/600 and IBM Plex Sans Condensed 400/600/700 (Darkroom), IBM Plex Mono 400/700
+(both). `src/styles/fonts.css` loads them with `@font-face` from `/static/fonts/` (the CSP allows only 'self'); a face
+standing in for a neighbouring weight says so in its weight range (Cormorant Garamond 500 serves 400, for instance).
+
+## Themes
+
+Two themes, chosen by the system light/dark setting or by Settings (system, light, dark: `data-theme` on the root).
+They change only the look: the layout, sizes, DOM and behaviour are the same in both. All colours are custom
+properties in the token block at the top of `styles/app.css` (Scriptorium on `:root`, Darkroom in the two identical
+dark blocks); rules use only the tokens.
+
+- **Scriptorium (light).** Parchment ground (`--bg` #efe2c6, the menu `--side` #e4d1a9, player and toolbars `--pane`
+  #e7d7b4), iron-gall ink (#2b1d12, muted #5c4630, rules #a48a5f). The selection (selected tab, rows, project, graph
+  node) is ink with parchment text. Rubric red #8f2a1c marks what needs attention: LIVE, the freeze/resume button, the
+  security bar's alarm, red alerts, and the scrubber. Labels (headings, tabs, chips, the wordmark) in Cormorant SC,
+  text in Cormorant Garamond; status chips have a 1px rule and 2px corners.
+- **Darkroom (dark).** Warm black (#14110d, menu #1a1611, pane #211b15, text #efe5d6, muted #b8a994, rules #3d3329).
+  Safelight amber #f0b65a is the selection and the scrubber fill; red #c8432f is LIVE and the freeze button and
+  #9e2f1d the security bar's alarm. Labels in Oswald, in capitals with 0.08em tracking; text in IBM Plex Sans
+  Condensed; square chips. A row of film sprocket holes runs along the top and bottom of the player line: a
+  `repeating-linear-gradient` background in its 4px padding (`--sprocket`), so it adds no height, is not drawn on a
+  phone (2px padding) and is invisible to assistive technology.
+- **Shared roles.** `--cool` (lapis #2d4f7c / green #8cc59a) is the "working" status, tool-call tags and links, so red
+  stays for alarms and the accent for the selection. `--approval` (gold leaf #c9a227 with ink / pale amber #f7e3a8
+  with warm black) is the approval banners, the credential notice, "waiting" status and warnings; it is distinct
+  from the red alerts. `--stop-text` is red used as text (Darkroom's lighter #e8735c, since #c8432f is under 4.5:1 as
+  text). Code, terminals, diffs and paths are IBM Plex Mono in both. Lining figures are forced everywhere (Cormorant's
+  old-style figures made "10s" read "ios").
+- **Sizes.** One size scale for both themes: Cormorant is small on its body, so its faces are scaled up with the
+  `size-adjust` descriptor (Garamond 118%, SC 110%) and Oswald down (92%); the header row, list rows and terminal
+  keep their sizes. The Playwright header test (slots never move, frozen state at 1360px) is what bounds the SC scale.
+- **Contrast.** Every text pair is at least 4.5:1 and every control border, the red buttons and the status fills at
+  least 3:1 against their ground; re-check any changed token (a WCAG relative-luminance script over the token block).
+- **Terminal.** `terminal/themes.ts` holds an xterm theme per theme: the page's ground as background, the accent as
+  cursor, a translucent gold (light) or amber (dark) selection, and an ANSI palette whose colours are all at least
+  4.5:1 on the ground except Darkroom's ANSI black (a visible warm grey, 3.2:1).
 
 ## Layout (`src/`)
 
@@ -44,12 +82,12 @@ and Mono 400/700 (latin subset, SIL OFL; licenses next to the files in `public/f
 | `views/`, `ui/` | sidebar (`Sidebar.tsx`: HISTARIUM, sandboxes and their read-only details and runs, the foot strip with the Guide, Settings and the collapse toggle), header (`SandboxHeader.tsx` with the tabs; `ui/header.ts`: the two fixed icon slots), `Workspace.tsx` (the session list, the toolbar, one terminal and the phone key bar), `ui/icons.tsx` (inline SVG icons: harnesses, tabs, buttons), `ui/Menu.tsx` (the small pop-up menus), `Guide.tsx`, approvals, the security bar (`EventsStrip.tsx` with `ui/eventsbar.ts`), `ui/viewport.ts` (the phone keyboard), the replay views (`Player.tsx` with `ui/player.ts`, `FileChanges.tsx`, `RunCommits.tsx`, `AgentGraph.tsx`, `AgentList.tsx` and `AgentDetail.tsx` with `ui/graph.ts`, `replayData.ts`, `DiffView.tsx`, `ui/replay.ts`), dialogs; `Dialog` is the native `<dialog>` |
 | `ui/provider.ts`, `views/ProviderDialog.tsx` | the provider check before "New session" and the sign-in dialog (below, "Provider sign-in"); pure helpers unit-tested in `tests/provider.test.ts` |
 | `api/runlive.ts` | the live run's timeline stream (`.../runs/{id}/live`, from `RunSummary.last_seq`; reconnects with `?after=`) |
-| `styles/` | one stylesheet, tokens for light/dark, phone rules at 600px |
+| `styles/` | `app.css` (one stylesheet: the theme tokens, then the rules; phone rules at 600px), `fonts.css` (`@font-face`) |
 
 ## Layout, menu, header and the single-session view
 
-The layout agreed with the operator on 2026-12-02 (style D: IBM Plex, high contrast, 2px rules, square corners, dark
-mode). There is no app bar: the left menu (titled HISTARIUM) and the main column fill the window; the main column is the
+The layout agreed with the operator on 2026-12-02 (style D: 2px rules, square corners, hard-shadowed menus), themed
+since 2026-12-05 as Scriptorium and Darkroom (above). There is no app bar: the left menu (titled HISTARIUM) and the main column fill the window; the main column is the
 approval banners, a "Connection lost" line only while the live stream is down, one red line per active system
 alarm (`system_alarms` live frames: faults of the control plane itself, such as an access snapshot not published or failed recording writes;
 never security events; shown until the control plane clears them), the sandbox header, the player line
@@ -131,7 +169,7 @@ never security events; shown until the control plane clears them), the sandbox h
   newest one shown when the operator last expanded or collapsed it, and the bar turns red while one of those is a
   warning or worse. Expanded: the newest three, "All events" (the paging dialog) and ▾. Collapsed is the default;
   the state and the last seen `seq` are kept in `localStorage["histarium.eventsBar"]` (try/catch). Approval banners
-  (yellow, at the top) are separate and never collapse.
+  (gold in Scriptorium, pale amber in Darkroom, at the top) are separate and never collapse.
 - **Terminals** (`views/Workspace.tsx`, `state/sessions.ts`). Histarium-native: every row is one live runner session
   with its own token and hook status, and exactly one is shown.
   - **Session list** (260px, collapsible from the toolbar; the choice is kept in `localStorage`). At the top
@@ -157,7 +195,7 @@ never security events; shown until the control plane clears them), the sandbox h
     credential ever reaches the browser.
   - **Credential notices**. The live stream's `credential_notices` frame lists the providers that refused the
     control plane's credential during a session. Every listed session of that provider's harness gets a small
-    "!" (and the notice in its accessible name), and the shown session gets a yellow line under the toolbar with
+    "!" (and the notice in its accessible name), and the shown session gets a line in the approval colour under the toolbar with
     one button, "OpenAI sign-in expired: sign in again" ("... refused the API key: replace it on the server"
     for a key). That button is the only way from a session to the dialog: it checks the provider again (`ok`:
     the notice was stale, "works again") and offers the same sign-in, which starts no session.
@@ -237,7 +275,7 @@ never security events; shown until the control plane clears them), the sandbox h
     drags right and down (`term.select`), and [Copy] [Cancel] at the top of the terminal; Copy writes the selection with
     `navigator.clipboard.writeText`. Paste reads the clipboard on that tap (`navigator.clipboard.readText`, allowed by the
     control plane's `Permissions-Policy: clipboard-read=(self)`) and writes it with `term.paste`, bracketed when the
-    program asked for bracketed paste. Menus and the handle are D style (2px rules, square, a hard shadow).
+    program asked for bracketed paste. Menus and the handle are D style (2px rules, square, a hard shadow) in the theme's colours.
   - **Agent graph**: the compact player line, the tree with Agents and Fit, and the
     detail panel as a bottom sheet with Open terminal.
 ## File changes and Commits
