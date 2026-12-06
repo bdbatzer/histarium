@@ -50,7 +50,7 @@ test("project list, sessions, and a live coloured terminal under the strict CSP"
   await expect(pane.locator(".xterm-rows")).toContainText("histarium mock");
   // ANSI colour comes from xterm's injected <style>: it only works through the adopted-stylesheet shim.
   const red = pane.locator(".xterm-fg-1").first();
-  await expect(red).toHaveCSS("color", "rgb(176, 0, 32)");
+  await expect(red).toHaveCSS("color", "rgb(143, 42, 28)");
   // True colour: xterm writes it as a style attribute, which the shim turns into CSSOM (no CSP violation).
   await mock(page, "term-send", { text: "\x1b[38;2;10;200;30mtruecolour\x1b[0m\r\n", session: SID1 });
   await expect(pane.locator(".xterm-rows span", { hasText: "truecolour" })).toHaveCSS("color", "rgb(10, 200, 30)");
