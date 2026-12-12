@@ -195,8 +195,11 @@ Smoke test (as root it would be refused: peer uid 0):
 
 ```bash
 printf '{"action":"status","sandbox":"demo"}\n' | \
-  sudo -u nobody -g histarium-cp socat - UNIX-CONNECT:/run/histarium/launcher.sock
+  sudo setpriv --reuid 65534 --regid "$(getent group histarium-cp | cut -d: -f3)" --clear-groups \
+  socat - UNIX-CONNECT:/run/histarium/launcher.sock
 ```
+
+(`setpriv`, not `sudo -u nobody -g histarium-cp`: some sudoers rules, such as Lima's, allow no group switch.)
 
 ### 3.5 Sandbox networks
 

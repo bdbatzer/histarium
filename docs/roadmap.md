@@ -77,9 +77,10 @@ What still needs a run is listed after the list.
    app.
 9. **Deploy** (`deploy/`) and the probes (`checks/`).
 
-Still to verify: the privilege split (a full VM run and a security review), freeze and resume (a VM run), Antigravity
-CLI with a real Google account (whether agy works without the identity fields the proxy removes from Google's
-account answers), the touch layer on real phones, and a first
+The VM acceptance checks (`dev-vm.md`, section 6) passed on 2026-12-12 on a fresh VM: both probes, the control-plane
+split, sign-in for all three providers, freeze and resume, the freeze timeout, secret-rule stops (also across a proxy
+restart), the recorder and replay, and a reboot; Antigravity CLI worked with a real Google account. Still to verify:
+a security review of the privilege split, the touch layer on real phones, and a first
 deployment on a real server: Tailscale Serve, the host firewall, and the network-containment tests (the host,
 sibling sandboxes, the metadata address, DNS, IPv6). The server also needs a dedicated sandbox uid that matches no
 host user (today uid 1000 in a sandbox is uid 1000 on the host).
@@ -119,6 +120,41 @@ MCP stand-in: first the oracle (`ask_oracle(question, model)`: the control plane
 question alone and holds it for the operator's approval of the exact text; the answer returns as untrusted text),
 then actions such as opening a pull request. `sandbox.yaml` already has the `trusted` tool kind in its schema.
 
+## Backlog
+
+Smaller changes that help on one server too; none needs the multi-user work under Later.
+
+- **Parse and scan off the proxy's event loop.** `parse_json` and `scan_request` run on the event loop
+  (`sandbox_facing/model_proxy.py`), so one large request (up to `max_body_bytes`) stalls every other sandbox's
+  streams while it is scanned. Run them in a worker process first; match all `contains` literals in one pass
+  (Aho-Corasick). Regex rules stay Python `re` (see "Decisions that stand"). Measure before anything more.
+- **Reflinked git worker copies.** The confined copy rewrites all of `objects/` on every change
+  (`workspace_files/gitlog.py`); on a copy-on-write filesystem (XFS, Btrfs) copy with `FICLONE` instead (never hard
+  links: the sandbox can rewrite an object in place).
+- **One recorder worker per sandbox.** `RunRecorder` has one thread for every sandbox (`runs/recorder.py`); pin each
+  sandbox to a worker so its records stay in order and sandboxes stop waiting on each other.
+- **Spend and tool-call budgets.** Per sandbox in `sandbox.yaml`, enforced by the proxy from the `usage` and tool
+  calls it already parses: beyond a budget the next model request is held until the operator continues the session.
+- **Recording gaps.** Today an exchange the recorder cannot take is forwarded and marked with a `recording_gap`
+  event. Decide whether to hold the exchange for a bounded time and then stop the sandbox instead, so the model
+  never sees what the record lacks.
+- **Proxy events lost while the operator is down** (found in the VM run). `ProxyEvents.emit` is best effort: a
+  `secret_rule_match` sent while the operator is unreachable is dropped, and the cutoff the proxy kept on disk is
+  recorded only when delivered, stamped with the delivery time. Keep undelivered events on disk like
+  `pending-cutoffs.json` and carry the match time in the cutoff, so the record says what matched and when.
+- **A secret in the conversation refreezes every Resume** (found in the VM run). The harness resends the whole
+  conversation, so after a `stop_sandbox` match each request carries the secret again and the sandbox freezes within
+  seconds of Resume. Correct, but the UI and the admin guide should say so: after a secret-rule stop, close the
+  session (or `/clear`) and start a new one.
+- **Spurious `credential_rejected` on a normal session end** (found in the VM run). An ending Antigravity session's
+  token is revoked before agy exits, and its periodic forward-proxy calls in between are logged as warnings. Keep
+  revoking first; do not raise a warning for the token of a session that just ended normally.
+- **The operator does not stop cleanly** (found in the VM run). On `docker stop` it waits for the browser's open
+  connections (live stream, terminals) and is killed after the grace period; close them on shutdown.
+- **Antigravity CLI's light blue text is hard to read on Scriptorium** (found in the VM run). Check whether agy uses
+  an ANSI colour (then the terminal palette's blue needs more contrast on the light background) or true colour (then
+  only agy's own colour scheme setting, written by the adapter, can change it).
+
 ## Later
 
 - API keys for every provider: Anthropic and OpenAI accept an operator-installed key today; add a Gemini key for
@@ -127,6 +163,12 @@ then actions such as opening a pull request. `sandbox.yaml` already has the `tru
   dependency changes, and an isolated image build.
 - A package mirror (or a decrypting proxy) for package registries, so allowed egress no longer trusts whatever a CDN
   serves behind the approved SNI.
+- Environment templates: an image per kind of project (its toolchains and dependencies), built in isolation, signed
+  and served from a private registry by digest, plus the repositories a definition names, cloned into a fresh
+  workspace by the trusted side before the sandbox first starts.
+- Many developers: company sign-in and roles (who may resume and approve which sandboxes), sandboxes spread over
+  hosts with one launcher and one proxy per host, Postgres for the state, object storage for runs, microVMs
+  (Firecracker or Kata) between tenants, and security events streamed to an outside log.
 - Results and progress monitoring: trusted acceptance checks per project run outside the sandbox on a fixed
   snapshot; an `outputs/` pipeline with inert formats only; data moving between projects only as an accepted
   snapshot.

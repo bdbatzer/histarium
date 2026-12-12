@@ -40,7 +40,8 @@ Follow the admin guide, sections 3 to 7, with these differences:
 - Use loop-mounted images for the two filesystems (section 4.1, as written there); 20 GB and 10 GB are plenty.
 - Keep `origin = "http://localhost:8090"` and `rp_id = "localhost"` in `control-plane.toml` (the example's values).
   Skip section 5 (Tailscale).
-- uid 1000 is the VM's login user, so that user owns everything a sandbox writes. Acceptable in the VM.
+- Lima gives the login user the Mac's uid (501) and gid 1000, so no user has uid 1000 but the login user's group
+  owns everything a sandbox writes. Acceptable in the VM.
 - Use the admin guide's `demo` sandbox (section 7.1).
 
 ## 4. Open the UI from the Mac
@@ -75,7 +76,8 @@ await post("/api/sandboxes/demo/security-stop", {});                         // 
 ## 6. Acceptance checks
 
 Run these after a change to the area they cover. Start with the probes (admin guide, section 9):
-`bash checks/probe-image.sh` from `/opt/histarium`, and `sudo bash /opt/histarium/checks/probe-isolation.sh demo`
+`sudo bash checks/probe-image.sh` from `/opt/histarium` (it needs Docker, and the VM user is not in the `docker`
+group), and `sudo bash /opt/histarium/checks/probe-isolation.sh demo`
 with demo started.
 
 **Control-plane split.** `sudo docker ps --filter name=histarium-` lists the three containers, healthy.
