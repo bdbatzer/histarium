@@ -164,10 +164,27 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: "dark", label: "Theme: dark" },
 ];
 
-/** The menu's bottom strip (the security bar's height): the Guide, Settings (theme, sign out) and the collapse toggle. */
+/** The menu's bottom strip (the security bar's height): the Guide, Settings (theme, notifications, sign out) and the
+ * collapse toggle. */
 function MenuFoot({ collapsed }: { collapsed: boolean }) {
   const controller = useController();
   const theme = useApp((s) => s.theme);
+  const push = useApp((s) => s.push);
+  const pushBusy = useApp((s) => Boolean(s.busy["push"]));
+  // Only where the browser can get them and the server sends them ([web_push] in control-plane.toml).
+  const pushItems = push.supported && push.server
+    ? [
+        "separator" as const,
+        {
+          label: "Notifications on this device",
+          checked: push.on,
+          disabled: pushBusy,
+          title: "Approval needed, turn finished, security stop. No content is ever sent.",
+          onSelect: () => void controller.setPush(!push.on),
+        },
+        ...(push.on ? [{ label: "Send a test notification", onSelect: () => void controller.testPush() }] : []),
+      ]
+    : [];
   return (
     <div class="sidebar-foot">
       <button type="button" class="btn icon-btn foot-btn" aria-label="Guide" title="Guide: what everything here does" onClick={() => controller.setGuide(true)}>
@@ -180,6 +197,7 @@ function MenuFoot({ collapsed }: { collapsed: boolean }) {
         place={collapsed ? "beside" : "above-left"}
         items={[
           ...THEMES.map((t) => ({ label: t.label, checked: theme === t.id, onSelect: () => controller.setTheme(t.id) })),
+          ...pushItems,
           "separator" as const,
           { label: "Sign out", onSelect: () => void controller.signOut() },
         ]}

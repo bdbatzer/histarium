@@ -7,9 +7,11 @@ import type {
   AgentList,
   Harness,
   ModelProvider,
+  NotificationStatus,
   OperatorStatus,
   ProviderStatus,
   ProjectList,
+  PushSubscriptionBody,
   RunCommitList,
   RunFileHistory,
   RunBlob,
@@ -87,6 +89,13 @@ export function endpoints(client: ApiClient) {
     /** Deleting a past run cannot be undone: the server asks for a passkey bound to this run. */
     deleteRun: (name: string, runId: string) =>
       client.request<{ sandbox: string; run_id: string }>("DELETE", `${sb(name)}/runs/${seg(runId)}`),
+    /** Web Push (notification_routes.py): status, this browser's subscription, a test notice to this passkey. */
+    notifications: () => client.get<NotificationStatus>("/api/notifications"),
+    subscribePush: (body: PushSubscriptionBody) =>
+      client.request<null>("PUT", "/api/notifications/subscription", { json: body }),
+    unsubscribePush: (endpoint: string) =>
+      client.request<null>("DELETE", "/api/notifications/subscription", { json: { endpoint } }),
+    testPush: () => client.post<null>("/api/notifications/test"),
     upload: (name: string, file: File) =>
       client.request<AttachmentUploadResult>("POST", `${sb(name)}/attachments`, {
         body: file,

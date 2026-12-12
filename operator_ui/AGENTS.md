@@ -15,7 +15,7 @@ stale. File names are fixed (no hashes) because the control plane serves everyth
 ```
 npm ci
 npm run build        # tsc --noEmit, then vite build
-npm test             # vitest: API client, escape filtering, framing and the size re-send, SSE, session list rules, the provider check and sign-in, player, replay helpers and the at-time loader, agent graph and the Agents list, the phone keys and the keyboard detection, the touch translation, the security bar, static/CSP/manifest checks
+npm test             # vitest: API client, escape filtering, framing and the size re-send, SSE, session list rules, the provider check and sign-in, player, replay helpers and the at-time loader, agent graph and the Agents list, the phone keys and the keyboard detection, the touch translation, the security bar, notifications (`push.test.ts`), static/CSP/manifest checks
 npm run test:e2e     # Playwright smoke vs e2e/mock-server.mjs (needs `npx playwright install chromium`; run build first)
 npm run check:dist   # rebuild and fail if the committed output differs
 node e2e/mock-server.mjs 8765   # mock operator port at http://localhost:8765 for manual work
@@ -28,6 +28,16 @@ Darkroom's warm black `#14110d` as its theme and background colour, since a mani
 screen. They are plain same-origin static files under `/static/`, so the CSP is unchanged (`manifest-src` falls back to
 `default-src 'self'`); `index.html` links them and sets the light and dark `theme-color` (Scriptorium's parchment `#efe2c6`, Darkroom's
 `#14110d`). The icon is still the black square with a white H.
+
+`public/sw.js` is the service worker, plain JavaScript outside the build (served by the control plane at `/sw.js`, so
+its scope is the whole app; `worker-src` falls back to `script-src 'self'`). It does two things: on `push` it shows
+a fixed text for the notice's kind (`approval_needed`, `turn_finished`, `turn_failed`, `security_stop`, `test`; never
+anything from the payload but the kind, the sandbox and the session, each checked against its pattern), and on a tap
+it focuses an open window (and posts it `{type: "open", url}`) or opens `/?sandbox=&session=`. No fetch handler and
+no caching. `ui/push.ts` is the page's side: the subscription (Settings › "Notifications on this device", shown only
+where the browser can get Web Push and the server sends it), re-sent at every sign-in and dropped if it was made
+for another server key, and what a tapped notification opens (`Controller.openTarget`: the sandbox's Terminals with
+that session). Notifications on screen are closed when the app comes to the front.
 
 All dependencies are pinned exactly (`package.json`, `package-lock.json`). Fonts (`public/fonts/`, latin subset
 woff2 from the Fontsource packages of the Google Fonts releases, all SIL OFL 1.1; each family's licence is next to the
@@ -79,7 +89,7 @@ dark blocks); rules use only the tokens.
 | `api/live.ts` | SSE stream: EventSource reconnect plus manual reconnect with `?after=` cursor and backoff after HTTP errors; connection state |
 | `state/` | `Store`, `AppState`, `Controller` (all actions; state changes only from API answers or live frames, never optimistically), `sessions.ts` (the single-session view's rules: list order, selection after a session ends, mounted terminals, row titles and status dots; pure functions, unit-tested) |
 | `terminal/` | `TerminalPane` (xterm + WebSocket), `hardening.ts` (escape-sequence policy), `copy.ts` (selection copy keys), `csp_styles.ts`, `connection.ts` (framing helpers), `registry.ts` (key bar and attach write into a pane; keyboard focus), `prefix.ts` (the Ctrl-Space shortcuts), `themes.ts`, `phonekeys.ts` (each harness's newline, Send, the one-shot Ctrl), `touch.ts` and `TouchLayer.tsx` (the phone's touch layer) |
-| `views/`, `ui/` | sidebar (`Sidebar.tsx`: HISTARIUM, sandboxes and their read-only details and runs, the foot strip with the Guide, Settings and the collapse toggle), header (`SandboxHeader.tsx` with the tabs; `ui/header.ts`: the two fixed icon slots), `Workspace.tsx` (the session list, the toolbar, one terminal and the phone key bar), `ui/icons.tsx` (inline SVG icons: harnesses, tabs, buttons), `ui/Menu.tsx` (the small pop-up menus), `Guide.tsx`, approvals, the security bar (`EventsStrip.tsx` with `ui/eventsbar.ts`), `ui/viewport.ts` (the phone keyboard), the replay views (`Player.tsx` with `ui/player.ts`, `FileChanges.tsx`, `RunCommits.tsx`, `AgentGraph.tsx`, `AgentList.tsx` and `AgentDetail.tsx` with `ui/graph.ts`, `replayData.ts`, `DiffView.tsx`, `ui/replay.ts`), dialogs; `Dialog` is the native `<dialog>` |
+| `views/`, `ui/` | sidebar (`Sidebar.tsx`: HISTARIUM, sandboxes and their read-only details and runs, the foot strip with the Guide, Settings and the collapse toggle), header (`SandboxHeader.tsx` with the tabs; `ui/header.ts`: the two fixed icon slots), `Workspace.tsx` (the session list, the toolbar, one terminal and the phone key bar), `ui/icons.tsx` (inline SVG icons: harnesses, tabs, buttons), `ui/Menu.tsx` (the small pop-up menus), `Guide.tsx`, approvals, the security bar (`EventsStrip.tsx` with `ui/eventsbar.ts`), `ui/viewport.ts` (the phone keyboard), `ui/push.ts` (Web Push: subscription and what a notification opens), the replay views (`Player.tsx` with `ui/player.ts`, `FileChanges.tsx`, `RunCommits.tsx`, `AgentGraph.tsx`, `AgentList.tsx` and `AgentDetail.tsx` with `ui/graph.ts`, `replayData.ts`, `DiffView.tsx`, `ui/replay.ts`), dialogs; `Dialog` is the native `<dialog>` |
 | `ui/provider.ts`, `views/ProviderDialog.tsx` | the provider check before "New session" and the sign-in dialog (below, "Provider sign-in"); pure helpers unit-tested in `tests/provider.test.ts` |
 | `api/runlive.ts` | the live run's timeline stream (`.../runs/{id}/live`, from `RunSummary.last_seq`; reconnects with `?after=`) |
 | `styles/` | `app.css` (one stylesheet: the theme tokens, then the rules; phone rules at 600px), `fonts.css` (`@font-face`) |

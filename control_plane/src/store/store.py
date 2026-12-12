@@ -107,6 +107,7 @@ from .records import (
     HookRecordResult,
     OperatorCredential,
     OperatorSessionRecord,
+    PushSubscriptionRecord,
     Revocation,
     RunRecord,
     SandboxRecord,
@@ -1302,8 +1303,49 @@ class Store:
         """Remove a passkey and end every browser session it signed in."""
         with self._write() as cur:
             cur.execute("DELETE FROM operator_sessions WHERE credential_id = ?", (credential_id,))
+            cur.execute("DELETE FROM push_subscriptions WHERE credential_id = ?", (credential_id,))
             cur.execute("DELETE FROM operator_credentials WHERE credential_id = ?", (credential_id,))
             return cur.rowcount == 1
+
+    # -- push subscriptions -----------------------------------------------------
+
+    def save_push_subscription(self, subscription: PushSubscriptionRecord, *, limit: int) -> bool:
+        """Store (or move to *subscription*'s passkey) a browser's subscription. False if the passkey is gone or
+        would have more than *limit*."""
+        with self._write() as cur:
+            known = cur.execute("SELECT 1 FROM operator_credentials WHERE credential_id = ?",
+                                (subscription.credential_id,)).fetchone()  # fmt: skip
+            others = cur.execute(
+                "SELECT COUNT(*) FROM push_subscriptions WHERE credential_id = ? AND endpoint != ?",
+                (subscription.credential_id, subscription.endpoint),
+            ).fetchone()[0]
+            if known is None or others >= limit:
+                return False
+            cur.execute(
+                "INSERT INTO push_subscriptions (endpoint, credential_id, p256dh, auth, created_at) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET credential_id = excluded.credential_id, "
+                "p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at",
+                (subscription.endpoint, subscription.credential_id, subscription.p256dh, subscription.auth,
+                 to_text(subscription.created_at)),
+            )  # fmt: skip
+            return True
+
+    def remove_push_subscription(self, endpoint: str, *, credential_id: str | None = None) -> bool:
+        """Forget a subscription (only the given passkey's, when *credential_id* is set)."""
+        sql, params = "DELETE FROM push_subscriptions WHERE endpoint = ?", [endpoint]
+        if credential_id is not None:
+            sql += " AND credential_id = ?"
+            params.append(credential_id)
+        with self._write() as cur:
+            cur.execute(sql, params)
+            return cur.rowcount == 1
+
+    def push_subscriptions(self) -> list[PushSubscriptionRecord]:
+        return [
+            PushSubscriptionRecord(endpoint=row["endpoint"], credential_id=row["credential_id"], p256dh=row["p256dh"],
+                                   auth=row["auth"], created_at=from_text(row["created_at"]))  # fmt: skip
+            for row in self._all("SELECT * FROM push_subscriptions ORDER BY created_at", ())
+        ]
 
     def create_enrollment_code(self, code_hash: str, *, at: datetime, expires_at: datetime) -> None:
         """Store a new one-time code; every earlier code stops working."""

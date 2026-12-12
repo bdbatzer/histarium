@@ -1169,7 +1169,7 @@ test("the Guide explains the header, the tabs, the player, Runs, the security ba
   const guide = page.getByRole("dialog", { name: "Guide" });
   await expect(guide).toBeVisible();
   await expect(guide.getByRole("heading", { level: 3 })).toHaveText([
-    "The header", "The tabs", "The player", "Runs in the menu", "The security bar", "On a phone",
+    "The header", "The tabs", "The player", "Runs in the menu", "The security bar", "Notifications", "On a phone",
   ]);
   await expect(guide).toContainText("Emergency freeze");
   await expect(guide).toContainText("Resume");

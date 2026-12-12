@@ -8,6 +8,7 @@ import aiohttp
 
 from ..attachments import AttachmentStore
 from ..config import ControlPlaneConfig
+from ..notifications import Notifier, VapidKey
 from ..signin.service import SignInService
 from ..signin.status import ProviderStatusService
 from ..supervisor import SessionSupervisor
@@ -27,9 +28,12 @@ class OperatorServices:
     providers: ProviderStatusService
     sign_in: SignInService
     http: ProviderHttp
+    notifier: Notifier | None = None  # with [web_push] configured
     live_streams: set[object] = field(default_factory=set)
 
     async def aclose(self) -> None:
+        if self.notifier is not None:
+            await self.notifier.aclose()
         await self.sign_in.aclose()
         await self.http.aclose()
 
@@ -54,6 +58,10 @@ def build_services(config: ControlPlaneConfig, supervisor: SessionSupervisor) ->
     audit = OperatorAudit(config.activity_dir / "operator-audit.jsonl")
     http = ProviderHttp()
     providers = ProviderStatusService(config, supervisor.store, http)
+    notifier = None
+    if config.web_push is not None:
+        key = VapidKey.load_or_create(config.web_push_key, config.web_push.contact)
+        notifier = Notifier(supervisor.store, key, http)
     return OperatorServices(
         config=config,
         supervisor=supervisor,
@@ -63,4 +71,5 @@ def build_services(config: ControlPlaneConfig, supervisor: SessionSupervisor) ->
         providers=providers,
         sign_in=SignInService(config, supervisor.store, audit, providers, http),
         http=http,
+        notifier=notifier,
     )

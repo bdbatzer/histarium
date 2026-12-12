@@ -197,6 +197,17 @@ class OperatorSessionRecord:
 
 
 @dataclass(frozen=True)
+class PushSubscriptionRecord:
+    """A browser that gets Web Push notifications, bound to the passkey that subscribed it."""
+
+    endpoint: str
+    credential_id: str
+    p256dh: str
+    auth: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
 class ChallengeRecord:
     purpose: str
     bound_to: str

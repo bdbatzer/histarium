@@ -91,3 +91,22 @@ def test_live_credential_notices() -> None:
     notice = {"provider": "anthropic", "credential": "claude_sign_in", "reported_at": NOW.isoformat()}
     update = adapter.validate_json(json.dumps({"type": "credential_notices", "notices": [notice]}))
     assert type(update).__name__ == "LiveCredentialNotices"
+
+
+def test_push_contracts_carry_keys_of_the_right_size_and_a_notice_carries_no_content() -> None:
+    from shared_data.operator_api import NotificationKind, PushNotice, PushSubscription
+
+    keys = {"p256dh": "A" * 87, "auth": "B" * 22}
+    PushSubscription.model_validate({"endpoint": "https://fcm.googleapis.com/fcm/send/x", "keys": keys})
+    for bad in [{"endpoint": "http://fcm.googleapis.com/x", "keys": keys},
+                {"endpoint": "https://fcm.googleapis.com/x", "keys": {**keys, "p256dh": "A" * 88}},
+                {"endpoint": "https://fcm.googleapis.com/x", "keys": {**keys, "auth": "B" * 22 + "=="}},
+                {"endpoint": "https://fcm.googleapis.com/x", "keys": keys, "expirationTime": None},
+                {"endpoint": "https://fcm.googleapis.com/" + "x" * 2048, "keys": keys}]:  # fmt: skip
+        with pytest.raises(ValidationError):
+            PushSubscription.model_validate(bad)
+    notice = PushNotice(kind=NotificationKind.APPROVAL_NEEDED, sandbox="alpha", session_id="cccccccc00000001",
+                        at=datetime(2026, 12, 12, tzinfo=timezone.utc))  # fmt: skip
+    assert set(PushNotice.model_fields) == {"kind", "sandbox", "session_id", "at"}
+    with pytest.raises(ValidationError):
+        PushNotice.model_validate({**notice.model_dump(mode="json"), "summary": "rm -rf"})

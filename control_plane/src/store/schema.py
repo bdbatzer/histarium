@@ -38,6 +38,8 @@ the proxy read ``access.db`` without write access to anything.
     ``runs``             the index of recorded runs; the timelines are one SQLite file per run (``src/runs/``).
     ``operator_credentials``, ``operator_sessions``, ``enrollment_codes``, ``webauthn_challenges``: passkeys,
                          browser sessions (SHA-256 of the cookie), one-time codes and challenges (SHA-256).
+    ``push_subscriptions`` the browsers that get Web Push notifications, each bound to the passkey that
+                         subscribed it (removing the passkey removes them).
 
 There are no migrations. A store with another ``schema_version`` is refused at start-up; the operator resets
 the state (``Store`` says how) and starts afresh.
@@ -45,7 +47,7 @@ the state (``Store`` says how) and starts afresh.
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 10  # 10: a freeze suspends instead of revoking (access 'suspended', sandboxes.suspension_json)
+SCHEMA_VERSION = 11  # 11: push_subscriptions
 
 ACCESS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS access.meta (
@@ -210,6 +212,14 @@ CREATE TABLE IF NOT EXISTS enrollment_codes (
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     used_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    credential_id TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS webauthn_challenges (

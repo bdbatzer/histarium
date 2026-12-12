@@ -17,6 +17,7 @@ import type {
 import { EVENTS_BAR_KEY, parseEventsBar, serializeEventsBar, toggleEventsBar } from "../ui/eventsbar";
 import { advance, ended, newPlayer, type Player } from "../ui/player";
 import { formatTime, harnessName } from "../ui/format";
+import { BrowserPush, parseOpenTarget, subscriptionBody, type OpenTarget, type PushBrowser } from "../ui/push";
 import {
   checkingDialog,
   PROVIDER_BY_HARNESS,
@@ -138,8 +139,11 @@ export class Controller {
   private runListeners = new Set<(entry: TimelineEntry) => void>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
+  private readonly push: PushBrowser;
+  private pushListening = false;
 
-  constructor(client?: ApiClient) {
+  constructor(client?: ApiClient, push?: PushBrowser) {
+    this.push = push ?? new BrowserPush();
     this.store = new Store(initialState(readTheme(), readListOpen(), readMenuCollapsed(), readEventsBar()));
     this.client = client ?? new ApiClient();
     this.client.hooks = {
@@ -178,6 +182,83 @@ export class Controller {
     if (notice) this.notify("info", notice);
     this.live.start();
     await Promise.all([this.refreshProjects(), this.loadEvents(), this.loadApprovals()]);
+    const target = typeof location === "undefined" ? null : parseOpenTarget(location.search);
+    if (target) {
+      history.replaceState(null, "", "/"); // a reload must not jump back to it
+      this.openTarget(target);
+    }
+    void this.initPush();
+  }
+
+  // -- notifications (Web Push; ui/push.ts) -------------------------------------------------------
+
+  /** Learn whether this browser can and does get notifications, and keep its subscription known to the server. */
+  async initPush(): Promise<void> {
+    if (!this.push.supported()) return;
+    if (!this.pushListening) {
+      this.pushListening = true;
+      this.push.onOpen((target) => this.openTarget(target));
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") void this.push.clearShown();
+      });
+    }
+    let on = false;
+    let server = false;
+    try {
+      const status = await this.api.notifications();
+      server = status.web_push;
+      const current = await this.push.current();
+      const key = status.public_key;
+      if (current && server && key && this.push.matches(current, key)) {
+        const body = subscriptionBody(current);
+        if (body) {
+          await this.api.subscribePush(body); // the server may have forgotten it (a state reset)
+          on = true;
+        }
+      } else if (current) {
+        await current.unsubscribe(); // made for another key, or the server no longer sends any
+      }
+    } catch {
+      // stays off; Settings offers to turn it on again
+    }
+    this.store.set({ push: { supported: true, server, on } });
+    void this.push.clearShown();
+  }
+
+  setPush(on: boolean): Promise<void> {
+    return this.run("push", `Could not turn notifications ${on ? "on" : "off"}`, async () => {
+      if (on) {
+        const status = await this.api.notifications();
+        if (!status.web_push || !status.public_key) throw new Error("Web Push is not configured on this server");
+        const body = subscriptionBody(await this.push.subscribe(status.public_key));
+        if (!body) throw new Error("the browser returned a subscription without keys");
+        await this.api.subscribePush(body);
+      } else {
+        const current = await this.push.current();
+        if (current) {
+          await this.api.unsubscribePush(current.endpoint);
+          await current.unsubscribe();
+        }
+      }
+      this.store.set((s) => ({ push: { ...s.push, on } }));
+      this.notify("info", `Notifications are ${on ? "on" : "off"} for this device.`);
+    });
+  }
+
+  async testPush(): Promise<void> {
+    try {
+      await this.api.testPush();
+    } catch (error) {
+      this.notify("error", `The test notification was not sent: ${describeError(error)}`);
+    }
+  }
+
+  /** What a tapped notification opens: the sandbox's Terminals, with the session when it is still open. */
+  openTarget(target: OpenTarget): void {
+    if (!this.store.get().sandboxes.some((x) => x.name === target.sandbox)) return;
+    this.select(target.sandbox);
+    this.store.set({ tab: "terminals" });
+    if (target.session) this.selectSession(target.sandbox, target.session);
   }
 
   async signIn(): Promise<void> {

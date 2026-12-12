@@ -104,6 +104,7 @@ src/
                         relay; deny-only)
   operator_app/         the operator API and UI shell (see "Operator process" below):
                         app.py, guard.py, auth.py, auth_routes.py, routes.py, provider_routes.py, live.py,
+                        notification_routes.py,
                         terminal_ws.py, api_support.py, services.py, audit.py, enroll.py,
                         listener.py (egress-only bind, self-check, per-connection policy),
                         http.py (uvicorn bounds, request-head timeout),
@@ -116,6 +117,8 @@ src/
   runs/                 runs and the recorder (see "Runs and the recorder" below): rundb.py,
                         recorder.py, traffic.py, sessions.py, workspace.py, inotify.py, manager.py
   attachments.py        uploads into <attachments_root>/<sandbox>/
+  notifications/        Web Push (operator, with [web_push]): webpush.py (RFC 8291 encryption, VAPID, the push
+                        service allowlist), notifier.py (what the store records -> PushNotice, rate limits)
   security/             secret_scanner.py (sandbox rules plus the credential tripwire), redaction.py, addresses.py, rate_limit.py
   observability/        activity log (redacted, bounded), provider body parsers, logfile.py (BoundedLog)
 examples/control-plane.toml
@@ -137,7 +140,7 @@ against exactly these lists (`launcher.toml` `proxy_mounts` / `operator_mounts`)
 
 | Path | Mode | Content |
 |---|---|---|
-| `/var/lib/histarium` | rw | `state.db` and `access.db` (the master, 0600; + journals), `credentials/openai-chatgpt.json` (the ChatGPT login with its refresh token, 0600), `credentials/google-oauth.json` (the Google sign-in with its refresh token, 0600), `activity/` (`security-events.jsonl`, `operator-audit.jsonl`), `reserve.bin` |
+| `/var/lib/histarium` | rw | `state.db` and `access.db` (the master, 0600; + journals), `credentials/openai-chatgpt.json` (the ChatGPT login with its refresh token, 0600), `credentials/google-oauth.json` (the Google sign-in with its refresh token, 0600), `activity/` (`security-events.jsonl`, `operator-audit.jsonl`), `reserve.bin`, `web-push-key.pem` (the VAPID key, 0600, with `[web_push]`) |
 | `/var/lib/histarium-runs` | rw | recorded runs, `<sandbox>/<run-id>/` (`run.db`, `blobs/`); a filesystem of its own (`deploy up` and the operator process at start-up refuse otherwise, `st_dev`), so recordings never fill the state's disk |
 | `/var/lib/histarium-shared` | rw | written by the operator, read by the proxy (setgid `histarium-proxy`, 2750): `access.db` (the snapshot, 0640, replaced atomically after every access change), `credentials/` (2750): what the proxy injects, `anthropic-oauth.json` (token and expiry), `openai-chatgpt-access.json` (access token, account id, expiry) and `google-access.json` (access token, expiry), each 0640, and `operator.sock` (the RPC, 0660) |
 | `/var/lib/histarium-proxy/relay` | ro | `relay.sock`, the proxy's runner relay (owner 10002, group `histarium-cp`) |
@@ -646,6 +649,8 @@ GET  /api/sandboxes/{name}/runs/{run_id}/{files,commits,graph}?at=   GET .../fil
 DELETE /api/sandboxes/{name}/runs/{run_id}*  (409 run_live for the live run)
 GET  /api/providers/{provider}/status      POST /api/providers/{provider}/sign-in*   (provider_routes.py)
 GET  /api/providers/{provider}/sign-in/{flow_id}   POST .../sign-in/{flow_id}/code  {code}
+GET  /api/notifications                    PUT/DELETE /api/notifications/subscription   POST /api/notifications/test
+GET  /sw.js                                (the service worker, at the root for its scope; no-cache)
 GET  /  and /static/*                      (the built operator UI from operator_ui/; fixed file names, no-store)
 (* = needs a per-action step-up)
 ```
@@ -675,6 +680,22 @@ no cap, at most one per kind and sandbox). An alarm's text is Histarium's own fi
 exception type): never a path, a worker's message or other sandbox-chosen text, which go to the operator's log. `id:` is
 `<security seq>-<hook seq>`; on reconnect `Last-Event-ID` replays both feeds
 from the store; state frames are re-sent on connect. At most 16 streams.
+
+**Notifications (`src/notifications/`, `notification_routes.py`).** Only with `[web_push] contact` in the config;
+otherwise the routes answer 409 `web_push_not_configured` and the UI offers nothing. The VAPID key is
+`<state_dir>/web-push-key.pem` (0600, P-256, made on first start). A browser subscribes from Settings
+(`PUT /api/notifications/subscription`, `PushSubscription`): only endpoints on the known push services are accepted
+(422 `unknown_push_service`; `webpush.is_push_service`), at most 8 per passkey (409 `too_many_subscriptions`), each
+bound to the passkey of the session that made it (`push_subscriptions` table; `remove_credential` removes them;
+DELETE removes only the signed-in passkey's). The `Notifier` (started in the lifespan) polls the store once a second
+from the newest events at start: hook `waiting_for_permission` and a new pending approval -> `approval_needed`, hook
+`turn_finished`/`turn_failed` of a main agent (no `parent_agent_id`) -> the same, security event `access_cut_off` ->
+`security_stop`. A notice (`PushNotice`: kind, sandbox, session, time; nothing else) is encrypted per browser
+(`aes128gcm`, one record, fresh key and salt) and posted with VAPID, `TTL` and `Urgency` (high for approvals and
+stops). At most one per kind and session every 30 s, 30 a minute in all; a push service's 404/410 forgets the
+subscription; any other failure is logged and the notice dropped. `POST /api/notifications/test` sends a `test`
+notice to the signed-in passkey's browsers (502 `push_not_delivered` if none took it). Nothing waits on a notice and
+none approves anything.
 
 **Reading workspaces (`src/workspace_files/`).** Every read is through `walk.py`:
 component-wise `O_NOFOLLOW` opens relative to directory fds, `O_NONBLOCK` +

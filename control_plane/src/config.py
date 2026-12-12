@@ -8,7 +8,7 @@ launcher's config. ``examples/control-plane.toml`` lists every key.
 Paths (which container mounts which: ``control_plane/AGENTS.md``, "Containers"):
 
 ``state_dir``           operator: ``state.db`` and the master ``access.db``, ``credentials/`` (the ChatGPT login,
-                        0600), ``activity/`` (security events, operator audit).
+                        0600), ``activity/`` (security events, operator audit), ``web-push-key.pem`` (0600).
 ``runs_dir``            operator: recorded runs, ``<sandbox>/<run-id>/`` (``run.db``, ``blobs/``). Its own
                         filesystem (``deploy up`` checks), so recordings filling it never stop the security state.
 ``shared_dir``          written by the operator, read-only in the proxy (setgid ``histarium-proxy``): the access
@@ -35,14 +35,16 @@ Sandbox-facing settings live under ``[sandbox_facing]``, the operator listener
 and passkey settings under ``[operator]``, workspace-watching and diff bounds under
 ``[files]``, provider upstream overrides under ``[providers.<name>]``, the
 ChatGPT login's upstream, sign-in and token endpoints under ``[chatgpt]``, the Claude
-sign-in's OAuth endpoints under ``[anthropic_login]``, the Google sign-in's under ``[google_login]``.
-Unknown keys are refused. Secret rules belong in each sandbox's ``sandbox.yaml``.
+sign-in's OAuth endpoints under ``[anthropic_login]``, the Google sign-in's under ``[google_login]``, and Web Push
+notifications (off without it) under ``[web_push]``. Unknown keys are refused. Secret rules belong in each
+sandbox's ``sandbox.yaml``.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, field, fields, replace
@@ -209,6 +211,14 @@ class ApprovalSettings:
 
 
 @dataclass(frozen=True)
+class WebPushSettings:
+    """``[web_push]``: send notifications to the browsers that turn them on (``src/notifications/``). Without the
+    section there is no Web Push; the UI still shows everything."""
+
+    contact: str  # the VAPID subject push services may write to: mailto:<address> or an https URL
+
+
+@dataclass(frozen=True)
 class UidSettings:
     """The host uid each control-plane container runs as (``deploy``); the local sockets check them."""
 
@@ -261,6 +271,7 @@ class ControlPlaneConfig:
     anthropic_login: AnthropicLoginSettings = field(default_factory=AnthropicLoginSettings)
     google_login: GoogleLoginSettings = field(default_factory=GoogleLoginSettings)
     uids: UidSettings = field(default_factory=UidSettings)
+    web_push: WebPushSettings | None = None
     upstreams: Mapping[ModelProvider, str] = field(default_factory=lambda: dict(DEFAULT_UPSTREAMS))
 
     def __post_init__(self) -> None:
@@ -283,6 +294,11 @@ class ControlPlaneConfig:
     @property
     def state_db(self) -> Path:
         return self.state_dir / "state.db"
+
+    @property
+    def web_push_key(self) -> Path:
+        """The operator's VAPID key (0600; made on first start with ``[web_push]``)."""
+        return self.state_dir / "web-push-key.pem"
 
     @property
     def access_db(self) -> Path:
@@ -461,6 +477,14 @@ def parse_config(raw: Mapping[str, Any]) -> ControlPlaneConfig:
         kwargs["uids"] = uids
     if "files" in raw:
         kwargs["files"] = _section(FileSettings, raw["files"], "files")
+    if "web_push" in raw:
+        web_push = _section(WebPushSettings, raw["web_push"], "web_push")
+        contact = web_push.contact
+        mail = contact.removeprefix("mailto:")
+        if not ((contact.startswith("mailto:") and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", mail))
+                or (contact.startswith("https://") and urlsplit(contact).hostname and " " not in contact)):
+            raise ConfigError('web_push.contact must be "mailto:<address>" or an https URL')
+        kwargs["web_push"] = web_push
     if "chatgpt" in raw:
         chatgpt = _section(ChatGptSettings, raw["chatgpt"], "chatgpt")
         for name in ("upstream", "issuer", "token_url", "status_url"):

@@ -58,6 +58,11 @@ diff_input_max_bytes = 2097152
 diff_input_max_lines = 10000
 git_log_timeout_seconds = 10.0
 
+# Web Push notifications (approval needed, turn finished, security stop) to the browsers that turn them on in
+# Settings. Leave the section out for none. The contact is the address push services may write to about this server.
+# [web_push]
+# contact = "mailto:you@example.com"
+
 [approvals]
 egress_ttl_seconds = 300.0                      # a held CONNECT waits this long (max 3600)
 poll_interval_seconds = 0.25

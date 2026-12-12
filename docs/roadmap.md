@@ -75,19 +75,21 @@ What still needs a run is listed after the list.
    and past runs.
 8. **Operator UI** (`operator_ui/`): desktop and phone layouts, the phone key bar and touch layer, installable as a web
    app.
-9. **Deploy** (`deploy/`) and the probes (`checks/`).
+9. **Notifications**: optional Web Push (`[web_push]` in `control-plane.toml`, on per browser in Settings) for approval
+   needed, turn finished and security stop; generic texts only, and tapping one opens that session's terminal.
+10. **Deploy** (`deploy/`) and the probes (`checks/`).
 
 The VM acceptance checks (`dev-vm.md`, section 6) passed on 2026-12-12 on a fresh VM: both probes, the control-plane
 split, sign-in for all three providers, freeze and resume, the freeze timeout, secret-rule stops (also across a proxy
 restart), the recorder and replay, and a reboot; Antigravity CLI worked with a real Google account. Still to verify:
-a security review of the privilege split, the touch layer on real phones, and a first
-deployment on a real server: Tailscale Serve, the host firewall, and the network-containment tests (the host,
+Web Push on real devices (Android, an iPhone from the home screen, desktop browsers), a security review of the
+privilege split, the touch layer on real phones, and a first deployment on a real server: Tailscale Serve, the host firewall, and the network-containment tests (the host,
 sibling sandboxes, the metadata address, DNS, IPv6). The server also needs a dedicated sandbox uid that matches no
 host user (today uid 1000 in a sandbox is uid 1000 on the host).
 
 ## Next
 
-### 1. Review and detonation
+### 1. Review and decontamination
 
 Finished work leaves a run untrusted. Before code from a run is used outside the cage, two complementary checks:
 
@@ -95,7 +97,7 @@ Finished work leaves a run untrusted. Before code from a run is used outside the
   start) in a sandbox of their own, with read-only access, and surface the high-value items for the operator, who
   decides and approves with a passkey. They are briefed to hunt for code that branches on time, environment or
   host name.
-- **A detonation run.** The finished code runs in a fresh sandbox with no agent, no model and no credentials. Every
+- **A decontamination run.** The finished code runs in a fresh sandbox with no agent, no model and no credentials. Every
   network attempt is logged and refused. Triggers are varied (the clock moved forward, environment variations,
   repeated launches), and the results are compared with the same run against the run's starting code (before and
   after).
@@ -107,13 +109,7 @@ Finished work leaves a run untrusted. Before code from a run is used outside the
 This catches delayed or hidden behaviour (phone-home, logic bombs) that a diff review alone misses. It builds on the
 sealed runs' recorded file versions, and it is where accepting a fixed snapshot for use outside the cage belongs.
 
-### 2. Notifications
-
-In the app, plus optional Web Push with generic messages only (approval needed, turn finished, security stop).
-Prompts, commands, paths and file contents stay in the authenticated UI. Failed or disabled notifications never
-approve anything.
-
-### 3. Trusted actions and MCP tools
+### 2. Trusted actions and MCP tools
 
 MCP tools that need credentials or outside access run in the control plane, reached from the sandbox through a thin
 MCP stand-in: first the oracle (`ask_oracle(question, model)`: the control plane builds a tool-less request from the
@@ -123,6 +119,11 @@ then actions such as opening a pull request. `sandbox.yaml` already has the `tru
 ## Backlog
 
 Smaller changes that help on one server too; none needs the multi-user work under Later.
+
+- **Approve or deny from a notification.** Today a notification opens the session's terminal, where the operator
+  answers the harness's own prompt. Answering from the notification itself would need the harness's permission hook
+  to wait for the control plane's decision (hooks report only, today), and a passkey cannot be asked for from a
+  notification. Decide whether the convenience is worth that.
 
 - **Parse and scan off the proxy's event loop.** `parse_json` and `scan_request` run on the event loop
   (`sandbox_facing/model_proxy.py`), so one large request (up to `max_body_bytes`) stalls every other sandbox's

@@ -264,6 +264,7 @@ to the deploy uids. What you must set or check:
 | `[operator] check_host` | `true`: the `Host` header must be the origin's host |
 | `[uids]` | `operator = 10001`, `proxy = 10002`, `gitlog = 10003` (`deploy up` compares them with `deploy.toml`) |
 | `[sandbox_facing] max_body_bytes` | at most 12 MiB (12582912) |
+| `[web_push] contact` | optional: `mailto:<your address>` turns on Web Push notifications (section 10). Push services may write to it about this server. Without the section there are none |
 
 Everything else has working defaults (rate limits, timeouts, provider upstreams, the sign-in clients).
 
@@ -565,6 +566,13 @@ time; **Runs** in the menu lists past runs, which replay the same views. The Gui
 - **Security events** appear in the bar at the bottom: refused connections (`egress_denied`), refused provider
   features (`provider_denied`), secret rule matches, stops. Approval holds (when turned on) ask before a new
   outbound connection; an approval permits that one request only.
+- **Notifications** (with `[web_push]`): Settings › "Notifications on this device" asks the browser for permission
+  and subscribes it; "Send a test notification" checks the path. A notification says only approval needed, turn
+  finished or failed, or security stop; tapping it opens that session's terminal. On an iPhone or iPad, add the
+  operator page to the home screen first (Share › Add to Home Screen) and turn notifications on from there: Safari
+  tabs cannot get Web Push. The operator container needs outbound HTTPS to the browsers' push services
+  (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`).
+  Removing a passkey stops notifications to the browsers it turned them on for.
 - **Runs**: a run is everything from Start to Shut down. Every model exchange, tool call and result, every version
   of every changed workspace file and every commit is recorded, redacted with the sandbox's rules, and sealed when
   the run ends. Delete a past run from its menu (passkey); the live run cannot be deleted.
@@ -621,8 +629,8 @@ next start).
 ## 13. Resetting the state
 
 When `deploy logs` shows "state store ... has schema version N, this control plane needs M", or for a clean
-slate. It forgets passkeys, sessions, security events, approvals and recorded runs; workspaces, attachments and
-harness state are kept. Shut down running sandboxes first.
+slate. It forgets passkeys, sessions, security events, approvals, notification subscriptions and recorded runs;
+workspaces, attachments and harness state are kept. Shut down running sandboxes first.
 
 ```bash
 cd /opt/histarium && sudo python3 -m deploy down
@@ -646,6 +654,8 @@ The proxy holds whatever it injects. After a suspected proxy compromise or a los
   `/var/lib/histarium/credentials/google-oauth.json` and `/var/lib/histarium-shared/credentials/google-access.json`,
   sign in again.
 - **API keys**: create a new key, replace the file (section 4.3), revoke the old key.
+- **Web Push key**: delete `/var/lib/histarium/web-push-key.pem`; a new one is made at the next start, every browser's
+  subscription ends with the old key, and each turns notifications on again in Settings.
 - Then `sudo python3 -m deploy down && sudo python3 -m deploy up`, so no process keeps an old value in memory.
 
 ## 15. When something fails
@@ -670,6 +680,11 @@ Common cases:
   tmpfiles entry is missing (section 3.4).
 - **Start failed: control_plane_contract**: a control-plane container differs from what the launcher expects (the
   journal names the field). Usually `launcher.toml` and `deploy.toml` disagree, or a container was started by hand.
+- **No notifications arrive**: no "Notifications on this device" in Settings means `[web_push]` is missing or the
+  browser cannot get Web Push (on an iPhone or iPad: open the page from the home screen). Otherwise use "Send a test
+  notification": "no subscribed browser took the notification" comes with a line in the operator's log, "Web Push to
+  <host> refused (HTTP n)" or "failed" (no outbound HTTPS to that push service). The browser or the operating system
+  may also block notifications for the site; check its notification settings.
 - **"Eligibility check failed" in Antigravity CLI**: the forward proxy's token-check answer failed; see the proxy's
   logs and `security-overview.md`, section 4.2.1.
 

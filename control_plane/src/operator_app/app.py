@@ -3,8 +3,9 @@
 It owns the ``SessionSupervisor`` (started in the lifespan) and everything
 built around it (``services.py``): passkey authentication (``auth.py``), the
 JSON API (``routes.py``, ``auth_routes.py``), the live SSE stream
-(``live.py``), the terminal WebSocket (``terminal_ws.py``) and the UI shell
-(``static/``). ``guard.py`` wraps the whole app: Host, Origin and CSRF checks,
+(``live.py``), the terminal WebSocket (``terminal_ws.py``), notifications
+(``notification_routes.py``, the notifier in ``src/notifications/``) and the UI shell (``static/``, the
+service worker at ``/sw.js``). ``guard.py`` wraps the whole app: Host, Origin and CSRF checks,
 CSP and the other security headers.
 
 Nothing here is reachable from a sandbox: this process runs in the operator
@@ -30,7 +31,7 @@ from ..config import ControlPlaneConfig
 from ..rpc.server import RpcServer
 from ..rpc.service import OperatorRpc
 from ..supervisor import SessionSupervisor
-from . import auth_routes, live, provider_routes, routes, runs_routes, terminal_ws
+from . import auth_routes, live, notification_routes, provider_routes, routes, runs_routes, terminal_ws
 from .api_support import install_error_handlers
 from .guard import OperatorGuard
 from .listener import ListenerPolicy
@@ -56,6 +57,8 @@ def create_operator_app(
         app.state.supervisor = sup
         app.state.services = build_services(config, sup)
         await sup.start()
+        if app.state.services.notifier is not None:
+            app.state.services.notifier.start()
         operator_rpc = OperatorRpc(config, sup, app.state.services.http)
         rpc = RpcServer(config.rpc_socket, client_uid=config.uids.proxy, handler=operator_rpc.handle,
                         records=operator_rpc, on_malformed=operator_rpc.malformed)  # fmt: skip
@@ -82,8 +85,15 @@ def create_operator_app(
     async def index() -> Response:
         return FileResponse(STATIC_DIR / "index.html", media_type="text/html; charset=utf-8")
 
+    @app.get("/sw.js", include_in_schema=False)
+    async def service_worker() -> Response:
+        # At the root so its scope is the whole app (a worker under /static/ could only control /static/).
+        return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript; charset=utf-8",
+                            headers={"cache-control": "no-cache"})  # fmt: skip
+
     app.include_router(auth_routes.router)
     app.include_router(routes.router)
+    app.include_router(notification_routes.router)
     app.include_router(live.router)
     app.include_router(runs_routes.router)
     app.include_router(provider_routes.router)

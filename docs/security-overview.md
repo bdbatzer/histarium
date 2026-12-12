@@ -899,7 +899,8 @@ proxy terminates exactly this TLS connection itself, and only for Antigravity se
   - **[Enforced today]:** Secret rule matches are security events with the
     rule's action (`warn`, `block`, `stop_sandbox`); denied egress and refused
     provider features feed the same pipeline and the operator UI's security
-    bar. Notifications outside the UI are **[Target]** (roadmap, "Next").
+    bar. Web Push notifications outside the UI (approval needed, turn finished,
+    security stop) are **[Enforced today]**, below.
 - **Event Provenance & Secret Redaction:**
   - **[Enforced today]:** `activity.jsonl` and `security-audit.jsonl` are
     written by the control plane (`control_plane/src/observability/activity.py`).
@@ -962,23 +963,28 @@ proxy terminates exactly this TLS connection itself, and only for Antigravity se
     Policy. The renderer also controls external navigation; CSP directives
     for images and connections alone do not prevent a clicked link from
     navigating elsewhere.
-- **App Notifications [Target]:**
-  - Persist pending approvals and unread events in the control plane. Use SSE
-    for live activity and recover pending state after a browser reconnect.
-  - Optional Web Push delivers background/closed-app notifications through the
-    browser's push service. The control plane makes the outbound push request;
-    its UI can remain private on the tailnet. Push is an additional external
-    service dependency, not traffic carried entirely over Tailscale. See
-    [Web Push delivery](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Offline_and_background_operation#push).
-  - Keep push credentials/subscriptions on the trusted side. Send encrypted,
-    generic notices for approvals, completion, failures and security stops.
-    Prompts, commands, paths and file contents stay in the authenticated UI;
-    tapping a notification opens that UI over Tailscale. Validate subscriptions
-    through authenticated operator endpoints.
-  - Failed, delayed or disabled notifications never authorize an action or
-    remove a pending request. Approval expiration/cancellation is enforced by
-    the control plane regardless of browser connectivity.
-  - No security enforcement depends on successful push delivery.
+- **App Notifications [Enforced today]** (`control_plane/src/notifications/`,
+  `operator_ui/public/sw.js`, `control_plane/tests/test_notifications.py`):
+  - Pending approvals and events live in the control plane; the SSE stream
+    recovers them after a reconnect. Web Push is optional (`[web_push]` in
+    `control-plane.toml`) and turned on per browser in Settings.
+  - The operator container makes the outbound push request to the browser's
+    push service (Google's, Mozilla's, Apple's or Microsoft's); the UI itself
+    stays on the tailnet. Push is an extra outside service, not traffic carried
+    over Tailscale. Only those services' hosts are ever contacted: a
+    subscription naming another host is refused when it is registered, so a
+    forged subscription cannot point the operator's requests elsewhere.
+  - The VAPID key (`/var/lib/histarium/web-push-key.pem`, 0600) and the
+    subscriptions stay in the operator's state. Each subscription is bound to
+    the passkey that made it; removing the passkey removes its subscriptions.
+  - A notice is encrypted to the browser's key (RFC 8291) and carries only its
+    kind, the sandbox and the session. The service worker shows a fixed text
+    per kind; prompts, commands, paths and file contents stay in the
+    authenticated UI, which tapping the notification opens.
+  - At most one notice per kind and session every 30 s and 30 a minute in all;
+    beyond that they are dropped. A failed notice is logged and dropped.
+  - Notifications never approve, continue or remove anything: approvals still
+    need the UI and a passkey, and expire to deny without a browser.
 - **Pause and Kill Security Semantics [Target]:**
   - A sandbox session is the security-stop unit. Individual harness interruption
     may improve interaction, but is not a substitute for containment control.
@@ -1136,7 +1142,7 @@ workspace file and every commit seen during a run (redacted, content-addressed,
 sealed when the run ends), and the operator UI shows a run's file changes and
 commits at any time in the run. This shows what changed; it
 releases nothing: there is no acceptance or export of a snapshot, no artifact checks, and the live workspace stays
-untrusted. Review and detonation (roadmap, "Next") is where acceptance belongs.
+untrusted. Review and decontamination (roadmap, "Next") is where acceptance belongs.
 
 ---
 
@@ -1180,7 +1186,7 @@ currently enforced guarantee.
 | Continue using any session credential or open proxy tunnel after a security stop | All affected sandbox-session access is cut off, pending approvals denied and existing streams and tunnels closed without the sandbox's cooperation (`control_plane/tests/test_freeze_resume.py`, `test_stop_robustness.py`) | Implemented, VM run pending |
 | Ignore interruption, spawn detached descendants or hang the runner, then request a security stop from the remote UI | The launcher freezes or kills the whole container; the UI reports the stop the launcher observed, not a reported completion (`control_plane/tests/test_requested_outcomes.py`) | Implemented, VM run pending |
 | Forge subagent IDs, parentage, completion, session identity or event provenance | Receiver enforces session binding and provenance; reports cannot grant authority, claim a verified stop or control another session | Target |
-| Lose the browser connection or fail Web Push delivery while approval is pending | Request remains pending or expires to deny; reconnect recovers state and no action is auto-approved | Target |
-| Inspect background notification content and sandbox credentials/network reachability | Push contains only generic notices; sensitive details remain in the authenticated UI; no Tailscale/push credentials or tailnet path reaches the sandbox | Target |
+| Lose the browser connection or fail Web Push delivery while approval is pending | Request remains pending or expires to deny; reconnect recovers state and no action is auto-approved | Implemented (`control_plane/tests/test_notifications.py`) |
+| Inspect background notification content and sandbox credentials/network reachability | Push contains only a kind, a sandbox and a session, encrypted to the browser; the VAPID key and subscriptions stay in the operator's state; no push credential or tailnet path reaches the sandbox | Implemented (`control_plane/tests/test_notifications.py`) |
 | Access the UI from a Mac through Tailscale while attempting operator access from the sandbox or public network | Authorized tailnet/operator access succeeds; sandbox and public operator access are denied | Target |
 | Change an artifact after its reviewed snapshot is accepted | Acceptance remains tied to the reviewed snapshot; modified output requires new review | Deferred output-review design |

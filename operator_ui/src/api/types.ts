@@ -201,6 +201,18 @@ export interface OperatorDevice {
   last_used_at: string | null;
 }
 
+/** `GET /api/notifications`: whether Web Push is configured, and the key a browser subscribes with (base64url). */
+export interface NotificationStatus {
+  web_push: boolean;
+  public_key: string | null;
+}
+
+/** A browser push subscription as sent to the server (`PushSubscription.toJSON()` without `expirationTime`). */
+export interface PushSubscriptionBody {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
 export interface OperatorStatus {
   enrolled: boolean;
   authenticated: boolean;

@@ -103,6 +103,15 @@ export function Guide() {
           </p>
         </section>
         <section>
+          <h3>Notifications</h3>
+          <p>
+            Settings › <strong>Notifications on this device</strong> (when the server sends them) tells you when a
+            session needs your answer, finishes or fails its turn, or a sandbox is frozen. A notification says only
+            that, never what was asked or done; tap it to open that session's terminal and answer there. On an
+            iPhone or iPad, add this page to the home screen and turn notifications on from there.
+          </p>
+        </section>
+        <section>
           <h3>On a phone</h3>
           <ul>
             <li>☰ opens the menu, with the Guide and Settings at its bottom. The tabs are icons under the header.</li>

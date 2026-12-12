@@ -33,6 +33,13 @@ export interface StepUpPrompt {
   action: string;
 }
 
+/** Web Push in this browser (`ui/push.ts`): the browser can, the server is configured, this browser is subscribed. */
+export interface PushState {
+  supported: boolean;
+  server: boolean;
+  on: boolean;
+}
+
 export interface AppState {
   phase: Phase;
   status: OperatorStatus | null;
@@ -84,6 +91,7 @@ export interface AppState {
   systemAlarms: SystemAlarm[];
   /** The provider check and sign-in dialog (`ui/provider.ts`). */
   provider: ProviderDialog | null;
+  push: PushState;
 }
 
 export const initialState = (
@@ -123,6 +131,7 @@ export const initialState = (
   theme,
   stepUp: null,
   securityStopFor: null,
+  push: { supported: false, server: false, on: false },
   runs: {},
   runsOpen: {},
   selectedRun: null,

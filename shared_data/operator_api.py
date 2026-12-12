@@ -37,6 +37,8 @@ Contents
       credential notices) and the
       browser request bodies (``OpenSessionRequest``, ``ApprovalHoldUpdate``, ``EnrollmentStart``,
       ``DeviceStart``).
+    - Notifications: ``PushSubscription``, ``PushUnsubscribe``, ``NotificationStatus`` and the encrypted
+      payload ``PushNotice`` (a ``NotificationKind`` and where it happened, never what).
 """
 
 from __future__ import annotations
@@ -826,6 +828,61 @@ class OpenSessionRequest(ContractModel):
 
 class ApprovalHoldUpdate(ContractModel):
     enabled: bool
+
+
+# ---------------------------------------------------------------------------
+# Notifications (Web Push)
+# ---------------------------------------------------------------------------
+
+PUSH_ENDPOINT_MAX_LENGTH = 2048
+PushEndpoint = Annotated[str, StringConstraints(pattern=r"^https://[^\s]+$", max_length=PUSH_ENDPOINT_MAX_LENGTH)]
+PushPublicKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{87}$")]  # base64url P-256 point, 65 bytes
+PushAuthSecret = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{22}$")]  # base64url, 16 bytes
+
+
+class PushKeys(ContractModel):
+    p256dh: PushPublicKey
+    auth: PushAuthSecret
+
+
+class PushSubscription(ContractModel):
+    """``PUT /api/notifications/subscription``: this browser's push subscription, as ``PushSubscription.toJSON()``
+    gives it (``expirationTime`` left out). Bound to the signed-in passkey; removing the passkey removes it."""
+
+    endpoint: PushEndpoint
+    keys: PushKeys
+
+
+class PushUnsubscribe(ContractModel):
+    """``DELETE /api/notifications/subscription``: stop sending to this browser."""
+
+    endpoint: PushEndpoint
+
+
+class NotificationStatus(ContractModel):
+    """``GET /api/notifications``: whether Web Push is configured (``[web_push]`` in the control-plane config) and
+    the application server key a browser subscribes with (base64url, uncompressed P-256)."""
+
+    web_push: bool
+    public_key: PushPublicKey | None
+
+
+class NotificationKind(StrEnum):
+    APPROVAL_NEEDED = "approval_needed"  # a harness asks for permission, or an exit-point approval is pending
+    TURN_FINISHED = "turn_finished"
+    TURN_FAILED = "turn_failed"
+    SECURITY_STOP = "security_stop"  # a sandbox's access was cut off (a freeze)
+    TEST = "test"  # "Send a test notification" in Settings
+
+
+class PushNotice(ContractModel):
+    """The encrypted Web Push payload. The service worker shows only a fixed text for the kind (never a prompt,
+    command, path or file content); the sandbox and session say what tapping it opens."""
+
+    kind: NotificationKind
+    sandbox: Slug | None = None
+    session_id: SessionId | None = None
+    at: Timestamp
 
 
 # ---------------------------------------------------------------------------
