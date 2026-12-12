@@ -138,10 +138,6 @@ Smaller changes that help on one server too; none needs the multi-user work unde
 - **Recording gaps.** Today an exchange the recorder cannot take is forwarded and marked with a `recording_gap`
   event. Decide whether to hold the exchange for a bounded time and then stop the sandbox instead, so the model
   never sees what the record lacks.
-- **Proxy events lost while the operator is down** (found in the VM run). `ProxyEvents.emit` is best effort: a
-  `secret_rule_match` sent while the operator is unreachable is dropped, and the cutoff the proxy kept on disk is
-  recorded only when delivered, stamped with the delivery time. Keep undelivered events on disk like
-  `pending-cutoffs.json` and carry the match time in the cutoff, so the record says what matched and when.
 - **A secret in the conversation refreezes every Resume** (found in the VM run). The harness resends the whole
   conversation, so after a `stop_sandbox` match each request carries the secret again and the sandbox freezes within
   seconds of Resume. Correct, but the UI and the admin guide should say so: after a secret-rule stop, close the

@@ -202,6 +202,16 @@ socket, the runner secrets, past runs). The split:
   kept in `/var/lib/histarium-proxy/pending-cutoffs.json`, so a proxy restart
   neither forgets nor unblocks them. The proxy acknowledges cutoffs over the
   RPC; `AccessCutoff.completed` needs both sides.
+- **Proxy events.** Each event the proxy reports (secret-rule matches,
+  refusals) carries an id and the time the proxy saw it. One the operator
+  cannot take is appended to `/var/lib/histarium-proxy/pending-events.jsonl`
+  (fsynced) and sent again, in order, until it is confirmed, also after a
+  proxy restart; the operator records each id once, keeps the proxy's time
+  (never later than its own clock) and marks an event recorded 5 s or more
+  after it happened. A match while the operator is down therefore appears in
+  the record at the time it happened, before the cutoff it caused. A
+  compromised proxy can date its own events earlier or withhold them, as it
+  could always withhold them.
 - **Access snapshot.** The operator keeps the master access tables in
   `/var/lib/histarium/access.db` and, after every change, publishes a complete
   copy to `/var/lib/histarium-shared/access.db` (`VACUUM INTO` a temporary file,

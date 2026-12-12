@@ -1085,11 +1085,13 @@ class Store:
 
     # -- security events ----------------------------------------------------
 
-    def append_security_event(self, event: SecurityEvent) -> int:
+    def append_security_event(self, event: SecurityEvent) -> int | None:
+        """Append *event*; None if an event with its id is already stored (the proxy resends what it could not
+        get confirmed, so the same event can arrive twice)."""
         with self._write() as cur:
             cur.execute(
                 "INSERT INTO security_events (event_id, sandbox, session_id, source, kind, severity, occurred_at, "
-                "event_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "event_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING",
                 (
                     event.event_id,
                     event.sandbox,
@@ -1101,7 +1103,12 @@ class Store:
                     event.model_dump_json(),
                 ),
             )
+            if cur.rowcount == 0:
+                return None
             return int(cur.lastrowid or 0)
+
+    def has_security_event(self, event_id: str) -> bool:
+        return self._one("SELECT 1 FROM security_events WHERE event_id = ?", (event_id,)) is not None
 
     def security_events_after(
         self, after_seq: int = 0, *, limit: int = 100, sandbox: str | None = None

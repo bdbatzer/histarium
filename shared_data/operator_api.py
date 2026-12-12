@@ -535,7 +535,7 @@ class SecurityEvent(ContractModel):
     source: EventSource
     kind: SecurityEventKind
     severity: Severity
-    occurred_at: Timestamp  # control-plane clock at receipt or observation
+    occurred_at: Timestamp  # when it was observed (the proxy's events: the proxy's time, at most the operator's now)
     summary: Annotated[str, StringConstraints(min_length=1, max_length=512)]
     rule_name: Name | None = None
     rule_action: SecretRuleAction | None = None

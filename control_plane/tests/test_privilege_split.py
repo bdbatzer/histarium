@@ -60,6 +60,12 @@ async def proxy(tmp_path: Path, store: AsyncStore, launcher: FakeLauncher):
     await srv.stop()
 
 
+def _event(sandbox: str = "alpha", **fields: Any) -> EmitEvent:
+    values: dict[str, Any] = {"event_id": secrets.token_hex(16), "occurred_at": utc_now(), "sandbox": sandbox,
+                              "kind": SecurityEventKind.EGRESS_DENIED, "summary": "x"}
+    return EmitEvent(**(values | fields))
+
+
 def _client(config, *, server_uid: int | None = None) -> RpcClient:  # type: ignore[no-untyped-def]
     return RpcClient(config.rpc_socket, server_uid=os.getuid() if server_uid is None else server_uid)
 
@@ -86,16 +92,16 @@ async def test_the_rpc_admits_only_the_proxy_uid(tmp_path: Path, store: AsyncSto
 
 async def test_the_proxy_refuses_an_rpc_socket_of_another_uid(proxy: ProxyUnderTest) -> None:
     with pytest.raises(RpcUnavailable, match="not the operator"):
-        await _client(proxy.config, server_uid=os.getuid() + 1).call(
-            EmitEvent(sandbox="alpha", kind=SecurityEventKind.EGRESS_DENIED, summary="x"), Done
-        )
+        await _client(proxy.config, server_uid=os.getuid() + 1).call(_event(), Done)
 
 
 async def test_invalid_and_oversized_requests_are_refused(proxy: ProxyUnderTest) -> None:
     path = str(proxy.config.rpc_socket)
     for frame in (b'{"method": "resume_access", "sandbox": "alpha"}',
-                  b'{"method": "emit_event", "sandbox": "alpha", "kind": "access_cut_off", "summary": "forged"}',
-                  b'{"method": "emit_event", "sandbox": "alpha", "kind": "egress_denied", "summary": "'
+                  b'{"method": "emit_event", "event_id": "' + b"e" * 32 + b'", "occurred_at": "2026-12-12T17:33:40Z", '
+                  b'"sandbox": "alpha", "kind": "access_cut_off", "summary": "forged"}',
+                  b'{"method": "emit_event", "event_id": "' + b"e" * 32 + b'", "occurred_at": "2026-12-12T17:33:40Z", '
+                  b'"sandbox": "alpha", "kind": "egress_denied", "summary": "'
                   + b"x" * RPC_SMALL_FRAME_BYTES + b'"}'):  # fmt: skip
         reader, writer = await asyncio.open_unix_connection(path)
         writer.write(encode_frame(frame))
@@ -193,6 +199,86 @@ async def test_a_stop_the_operator_cannot_receive_keeps_the_sandbox_blocked_acro
         assert json.loads((config.proxy_state_dir / "pending-cutoffs.json").read_text()) == []
     finally:
         await again.stop()
+
+
+async def test_events_the_operator_cannot_take_are_kept_across_a_restart_and_recorded_when_they_happened(
+    tmp_path: Path, store: AsyncStore, launcher: FakeLauncher
+) -> None:
+    """The VM run's finding: a secret-rule match while the operator was down was lost, and the record showed only
+    the later cutoff. The match is kept on the proxy's disk, survives a proxy restart, and is recorded once, in
+    order, with the time the proxy saw it."""
+    from shared_data.definitions import SecretRuleAction
+
+    config = make_config(tmp_path)
+    outbox = config.proxy_state_dir / "pending-events.jsonl"
+    srv = ProxyUnderTest(config, credentials={}, store=store, launcher=LauncherClient(launcher.socket_path))
+    await srv.start()
+    await seed_session(store, make_definition())
+    assert srv._rpc_server is not None and srv.ctx is not None  # noqa: SLF001
+    await srv._rpc_server.close()  # the operator is unreachable  # noqa: SLF001
+    config.rpc_socket.unlink()
+    before = utc_now()
+    await srv.ctx.events.emit(sandbox="alpha", kind=SecurityEventKind.SECRET_RULE_MATCH, summary="canary matched",
+                              session_id="session-0001", rule_name="canary",
+                              rule_action=SecretRuleAction.STOP_SANDBOX)  # fmt: skip
+    await srv.ctx.events.emit(sandbox="alpha", kind=SecurityEventKind.EGRESS_DENIED, summary="refused later")
+    seen = utc_now()
+    assert len(outbox.read_text().splitlines()) == 2
+    await srv.stop()  # the proxy restarts while the operator is still away
+    assert len(outbox.read_text().splitlines()) == 2
+    assert await store.run(lambda s: s.security_events_after(0)) == []
+
+    again = ProxyUnderTest(config, credentials={}, store=store, launcher=LauncherClient(launcher.socket_path))
+    await again.start()  # with the operator back: the kept events are delivered first
+    try:
+        sent = {SecurityEventKind.SECRET_RULE_MATCH, SecurityEventKind.EGRESS_DENIED}  # not the restart's gap
+        for _ in range(200):
+            events = [e for _seq, e in await store.run(lambda s: s.security_events_after(0)) if e.kind in sent]
+            if len(events) >= 2 and not outbox.exists():
+                break
+            await asyncio.sleep(0.05)
+        kinds = [e.kind for e in events]
+        assert kinds == [SecurityEventKind.SECRET_RULE_MATCH, SecurityEventKind.EGRESS_DENIED]
+        match = events[0]
+        assert match.rule_name == "canary" and match.session_id == "session-0001"
+        assert before <= match.occurred_at <= seen  # when the proxy saw it, not when it was delivered
+        assert not outbox.exists()
+        assert again.ctx is not None and again.ctx.events.pending == 0
+    finally:
+        await again.stop()
+
+
+async def test_the_operator_records_a_proxy_event_once_at_the_proxys_time(proxy: ProxyUnderTest,
+                                                                           store: AsyncStore) -> None:  # fmt: skip
+    from datetime import timedelta
+
+    await seed_session(store, make_definition())
+    client = _client(proxy.config)
+    late = _event(occurred_at=utc_now() - timedelta(seconds=200))
+    await client.call(late, Done)
+    await client.call(late, Done)  # resent after a lost confirmation: recorded once
+    future = _event(occurred_at=utc_now() + timedelta(hours=1))
+    await client.call(future, Done)
+    events = [e for _seq, e in await store.run(lambda s: s.security_events_after(0))]
+    assert [e.event_id for e in events] == [late.event_id, future.event_id]
+    assert events[0].occurred_at == late.occurred_at
+    assert events[0].summary.startswith("Recorded 200 s after it happened: ")
+    assert events[1].occurred_at <= utc_now()  # never later than the operator's clock
+    assert events[1].summary == "x"
+
+
+async def test_kept_events_are_reloaded_and_only_a_torn_last_line_is_dropped(tmp_path: Path) -> None:
+    from src.sandbox_facing.operator_link import ProxyEvents
+
+    outbox = tmp_path / "pending-events.jsonl"
+    lines = [_event().model_dump_json(), _event().model_dump_json()]
+    outbox.write_text("\n".join(lines) + "\n" + lines[0][:20])  # a crash during the third append
+    events = ProxyEvents(None, outbox_file=outbox)  # type: ignore[arg-type]
+    events.resume_pending()
+    assert events.pending == 2
+    outbox.write_text(lines[0][:20] + "\n" + lines[1] + "\n")  # anything else unreadable stops the proxy
+    with pytest.raises(ValueError, match="malformed"):
+        ProxyEvents(None, outbox_file=outbox).resume_pending()  # type: ignore[arg-type]
 
 
 async def test_the_proxy_keeps_its_block_until_the_snapshot_shows_the_cutoff(tmp_path: Path) -> None:
@@ -374,7 +460,7 @@ async def test_requests_for_unknown_sandboxes_are_refused_and_create_nothing(pro
                                                                              store: AsyncStore) -> None:  # fmt: skip
     client = _client(proxy.config)
     with pytest.raises(RpcRefused, match="not a sandbox the operator started"):
-        await client.call(EmitEvent(sandbox="made-up-1", kind=SecurityEventKind.EGRESS_DENIED, summary="x"), Done)
+        await client.call(_event("made-up-1"), Done)
     with pytest.raises(RpcRefused, match="not a sandbox the operator started"):
         await client.call(CutOff(sandbox="made-up-2", rules=("x",)), CutOffDone)
     with pytest.raises(RpcRefused):
@@ -389,8 +475,7 @@ async def test_proxy_events_are_marked_as_the_proxys(proxy: ProxyUnderTest, stor
     from shared_data.common import EventSource
 
     await seed_session(store, make_definition())
-    await _client(proxy.config).call(EmitEvent(sandbox="alpha", kind=SecurityEventKind.EGRESS_DENIED, summary="x"),
-                                     Done)  # fmt: skip
+    await _client(proxy.config).call(_event(), Done)
     [(_seq, event)] = await store.run(lambda s: s.security_events_after(0))
     assert event.source is EventSource.PROXY
 
@@ -425,14 +510,13 @@ async def test_the_proxy_is_rate_limited_per_method(proxy: ProxyUnderTest, store
     handler = proxy._rpc_server._handler.__self__  # type: ignore[attr-defined]  # noqa: SLF001
     handler._rates[EmitEvent] = SlidingWindowRateLimiter(limit=3)  # noqa: SLF001
     client = _client(proxy.config)
-    event = EmitEvent(sandbox="alpha", kind=SecurityEventKind.EGRESS_DENIED, summary="x")
     for _ in range(3):
-        await client.call(event, Done)
+        await client.call(_event(), Done)
     with pytest.raises(RpcRefused, match="rate limited"):
-        await client.call(event, Done)
+        await client.call(_event(), Done)
     # Per sandbox (review N5): alpha's flood leaves beta's events alone.
     await seed_session(store, make_definition("beta"), session_id="session-0002")
-    await client.call(event.model_copy(update={"sandbox": "beta", "session_id": None}), Done)
+    await client.call(_event("beta"), Done)
 
 
 def _envelope(exchange: RecordExchange) -> bytes:

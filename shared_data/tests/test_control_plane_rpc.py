@@ -37,9 +37,12 @@ def _frame(data: dict[str, object]) -> bytes:
     return json.dumps(data).encode()
 
 
+EVENT_STAMP = {"event_id": "e" * 32, "occurred_at": "2026-12-12T17:33:40+00:00"}
+
+
 def test_requests_parse_by_method():
-    event = parse_rpc_request(_frame({"method": "emit_event", "sandbox": "alpha", "kind": "egress_denied",
-                                      "summary": "denied"}))  # fmt: skip
+    event = parse_rpc_request(_frame({"method": "emit_event", **EVENT_STAMP, "sandbox": "alpha",
+                                      "kind": "egress_denied", "summary": "denied"}))  # fmt: skip
     assert isinstance(event, EmitEvent)
     ack = parse_rpc_request(_frame({"method": "ack_cutoff", "cutoff_id": 3, "streams_closed": 0}))
     assert isinstance(ack, AckCutoff)
@@ -51,7 +54,19 @@ def test_requests_parse_by_method():
 @pytest.mark.parametrize("kind", sorted(set(SecurityEventKind) - PROXY_EVENT_KINDS))
 def test_the_proxy_cannot_record_operator_or_launcher_events(kind: SecurityEventKind):
     with pytest.raises(ValidationError):
-        parse_rpc_request(_frame({"method": "emit_event", "sandbox": "alpha", "kind": kind.value, "summary": "x"}))
+        parse_rpc_request(_frame({"method": "emit_event", **EVENT_STAMP, "sandbox": "alpha", "kind": kind.value,
+                                  "summary": "x"}))
+
+
+def test_a_proxy_event_carries_its_id_and_a_time_with_a_zone():
+    for missing in ("event_id", "occurred_at"):
+        data = {"method": "emit_event", **EVENT_STAMP, "sandbox": "alpha", "kind": "egress_denied", "summary": "x"}
+        del data[missing]
+        with pytest.raises(ValidationError):
+            parse_rpc_request(_frame(data))
+    with pytest.raises(ValidationError):
+        parse_rpc_request(_frame({"method": "emit_event", "event_id": "e" * 32, "occurred_at": "2026-12-12T17:33:40",
+                                  "sandbox": "alpha", "kind": "egress_denied", "summary": "x"}))
 
 
 def test_unknown_methods_and_fields_are_refused():

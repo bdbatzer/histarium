@@ -16,7 +16,7 @@ What each holds:
   injected upstream credentials (read-only; of the ChatGPT login only the access token), and the runner relay
   (which can only deny: the runner channel is sealed end to end). It reads an immutable snapshot of the access
   tables (token checks, sandbox policy snapshots, the revocation epoch, cutoffs) and writes only its own logs
-  and its pending stops. No writable store, no launcher socket, no runner secret, no definitions, workspaces or
+  and its pending stops and events. No writable store, no launcher socket, no runner secret, no definitions, workspaces or
   attachments.
 - **Operator**: the `SessionSupervisor`, the state store (`state.db` and the master `access.db`, which only it
   writes, and the snapshot it publishes), the launcher socket and runner secrets, the operator API and UI, the
@@ -156,7 +156,7 @@ sandbox network the launcher connects it to as `control-plane`; 8080 is not publ
 | Path | Mode | Content |
 |---|---|---|
 | `/var/lib/histarium-shared` | **ro** | `access.db` (opened `mode=ro&immutable=1`, reopened when replaced; AppArmor denies even locks), the sign-ins (accepted only when owned by the operator's uid, never group-writable), `operator.sock` |
-| `/var/lib/histarium-proxy` | rw | `activity/` (`activity.jsonl`, `security-audit.jsonl`), `pending-cutoffs.json` (stops not yet delivered, 0600), `relay/relay.sock` |
+| `/var/lib/histarium-proxy` | rw | `activity/` (`activity.jsonl`, `security-audit.jsonl`), `pending-cutoffs.json` (stops not yet delivered, 0600), `pending-events.jsonl` (security events not yet delivered, 0600), `relay/relay.sock` |
 | `/etc/histarium/credentials` | ro | the API keys it injects |
 | `/etc/histarium/control-plane.toml` | ro | config |
 
@@ -423,6 +423,12 @@ current schema; any other version (or only one of the two files) is refused at s
   first); the operator's `SecurityEventPipeline` redacts again, coalesces and
   stores them with source `proxy` (`EventSource.PROXY`): those kinds can come
   only from the proxy, and the proxy can never claim the operator's own kinds.
+  Each carries an id and the time the proxy saw it; one the operator cannot
+  take (unreachable, rate limited) is appended to
+  `<proxy_state_dir>/pending-events.jsonl` and sent again in order until
+  confirmed, also after a restart (`operator_link.ProxyEvents`; at most 10,000
+  wait). The operator records an id once, keeps the proxy's time (never later
+  than its own) and prefixes an event recorded 5 s or more late with how late.
 - **Pending stops**: a `stop_sandbox` the operator has not yet taken is kept in
   `<proxy_state_dir>/pending-cutoffs.json` (atomic, 0600) and retried after a
   proxy restart (`ProxyStopper.resume_pending`, review M4); the sandbox stays

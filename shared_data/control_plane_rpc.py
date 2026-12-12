@@ -9,7 +9,9 @@ Unix socket and which admits only the proxy's uid (``SO_PEERCRED``). Each method
 proxy may ask for without gaining operator authority:
 
 ``emit_event``        record a security event of a kind the proxy observes (``PROXY_EVENT_KINDS`` only: never a
-                      launcher observation, a cutoff, a resume)
+                      launcher observation, a cutoff, a resume), with the id and time the proxy gave it: an event
+                      the operator could not take is kept on the proxy's disk and sent again later, and the
+                      operator records each id once
 ``cut_off``           a ``stop_sandbox`` secret match, naming the matched rules: the operator suspends the
                       sandbox's access and freezes it through the launcher (a compromised proxy can only stop
                       sandboxes)
@@ -124,6 +126,8 @@ ShortText = Annotated[str, StringConstraints(max_length=512)]
 
 class EmitEvent(ContractModel):
     method: Literal["emit_event"] = "emit_event"
+    event_id: OpaqueId  # minted by the proxy, so a resent event is recorded once
+    occurred_at: Timestamp  # when the proxy saw it; the operator never takes a time later than its own clock
     sandbox: Slug
     session_id: SessionId | None = None
     kind: SecurityEventKind

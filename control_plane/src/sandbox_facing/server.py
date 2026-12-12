@@ -217,6 +217,8 @@ class SandboxFacingServer:
         stopper = ProxyStopper(rpc, registry, pending_file=config.proxy_state_dir / "pending-cutoffs.json",
                                access=access)  # fmt: skip
         stopper.resume_pending()
+        events = ProxyEvents(rpc, outbox_file=config.proxy_state_dir / "pending-events.jsonl")
+        events.resume_pending()
         recorder = ProxyRecorder(rpc)
         try:  # its key never leaves this container (userinfo.py)
             userinfo = UserinfoCa.load_or_create(config.proxy_state_dir / "userinfo-ca", owner_uid=os.geteuid())
@@ -231,7 +233,7 @@ class SandboxFacingServer:
             config=config,
             access=access,
             rpc=rpc,
-            events=ProxyEvents(rpc),
+            events=events,
             registry=registry,
             stopper=stopper,
             binding=binding,
@@ -251,6 +253,7 @@ class SandboxFacingServer:
             userinfo=userinfo,
         )
         self.ctx = ctx
+        events.start()
         recorder.start()
         self._restart_gaps = asyncio.create_task(_report_restart(access, recorder))
         # A cut-off sandbox's recorded traffic is delivered before its cutoff is acknowledged (for at most a
@@ -313,6 +316,7 @@ class SandboxFacingServer:
             ctx.activity.close()
             await ctx.recorder.close(timeout=5.0)
             await ctx.stopper.aclose()
+            await ctx.events.aclose()
             await ctx.access.close()
 
 

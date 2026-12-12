@@ -11,7 +11,9 @@ stops behind its writes.
   stream of made-up names can grow nothing (review M2).
 - ``emit_event``: only the kinds the proxy observes (the contract refuses the rest); the summary is redacted
   again with the sandbox's own rules and token shapes; recorded with source ``proxy`` (review L7), never as the
-  control plane's own decision.
+  control plane's own decision. The proxy's event id is recorded once (it resends what it could not get
+  confirmed), and its time is kept but never later than the operator's clock. A compromised proxy could date
+  its own events earlier or reuse an id to have one dropped; it could as well not send them at all.
 - ``cut_off``: a freeze (the launcher freeze first, then the suspension) of a started sandbox, its cause taken
   from the named rules as the sandbox's definition has them; a sandbox already frozen gets the cause added (and a
   new cutoff, so a Resume confirmed for the earlier freeze fails); a cut-off one gets its latest cutoff back and
@@ -290,7 +292,8 @@ class OperatorRpc:
         await self._supervisor.events.emit(
             sandbox=request.sandbox, kind=request.kind, summary=request.summary, source=EventSource.PROXY,
             severity=request.severity, session_id=request.session_id, rule_name=request.rule_name,
-            rule_action=request.rule_action, redact=redact,
+            rule_action=request.rule_action, redact=redact, event_id=request.event_id,
+            occurred_at=request.occurred_at,
         )  # fmt: skip
         return Done()
 

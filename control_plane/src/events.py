@@ -22,6 +22,11 @@ keeps a misbehaving sandbox from growing it without bound. Critical kinds
 (cutoffs, launcher failures, ``stop_sandbox`` matches, state changes) are
 never coalesced.
 
+**Resent events.** The proxy keeps an event the operator could not take on its own disk and sends it again
+later (``sandbox_facing/operator_link.ProxyEvents``), with the id and time it gave it: an id already stored is
+not recorded again, the time is the proxy's (never later than now), and an event recorded at least
+``LATE_SECONDS`` after it happened starts its summary with how late it is.
+
 Every recorded event is also mirrored into the sandbox's live run, if any
 (``recorder``, ``src/runs/``), as a ``security_event`` entry.
 
@@ -38,6 +43,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from shared_data.common import EventSource, new_opaque_id
@@ -57,6 +63,7 @@ SUMMARY_MAX_CHARS = 512
 WINDOW_SECONDS = 60.0
 EVENTS_PER_KEY = 10
 EVENTS_PER_SANDBOX = 30
+LATE_SECONDS = 5.0  # an event recorded this long after it happened says so (the proxy resent it later)
 
 DEFAULT_SEVERITY: dict[SecurityEventKind, Severity] = {
     SecurityEventKind.SECRET_RULE_MATCH: Severity.WARNING,
@@ -136,22 +143,35 @@ class SecurityEventPipeline:
         redact: Callable[[str], str] = NO_SECRETS,
         coalesce_key: str | None = None,
         run_id: str | None = None,
+        event_id: str | None = None,
+        occurred_at: datetime | None = None,
     ) -> SecurityEvent:
         """Store and log one event and mirror it into the sandbox's live run (or *run_id*, a run that has ended
-        but is not sealed yet: a write it can no longer take is the recorder's ``late``; the feed still has it)."""
+        but is not sealed yet: a write it can no longer take is the recorder's ``late``; the feed still has it).
+
+        *event_id* and *occurred_at* are the observer's (the proxy's, ``rpc/service.py``): an event already stored
+        under that id is not recorded again, and a time later than now is taken as now. An event recorded more
+        than ``LATE_SECONDS`` after it happened says so first in its summary."""
+        now = utc_now()
+        at = now if occurred_at is None else min(occurred_at, now)
         text = redact(summary).replace("\n", " ").strip() or kind.value
+        late = (now - at).total_seconds()
+        if late >= LATE_SECONDS:
+            text = f"Recorded {int(late)} s after it happened: {text}"
         event = SecurityEvent(
-            event_id=new_opaque_id(),
+            event_id=event_id or new_opaque_id(),
             sandbox=sandbox,
             session_id=session_id,
             source=source,
             kind=kind,
             severity=severity or DEFAULT_SEVERITY[kind],
-            occurred_at=utc_now(),
+            occurred_at=at,
             summary=text[:SUMMARY_MAX_CHARS],
             rule_name=rule_name,
             rule_action=rule_action,
         )
+        if event_id is not None and await self._store.run(lambda s: s.has_security_event(event.event_id)):
+            return event  # a resend of an event already recorded
         await self.flush_suppressed()
         if self._coalesce(event, coalesce_key):
             return event
@@ -211,7 +231,8 @@ class SecurityEventPipeline:
 
     async def _record(self, event: SecurityEvent, *, run_id: str | None = None) -> None:
         try:
-            await self._store.run(lambda s: s.append_security_event(event))
+            if await self._store.run(lambda s: s.append_security_event(event)) is None:
+                return  # its id was stored meanwhile (two deliveries of one resent event)
         except Exception:  # a full or locked store must not abort the caller (a security stop, a refusal)
             logger.exception("security event could not be stored; kept in %s only", self._jsonl.path.name)
         line = event.model_dump_json()

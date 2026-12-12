@@ -627,7 +627,8 @@ harness state are kept. Shut down running sandboxes first.
 ```bash
 cd /opt/histarium && sudo python3 -m deploy down
 sudo rm -rf /var/lib/histarium/state.db* /var/lib/histarium/access.db* /var/lib/histarium/reserve.bin \
-     /var/lib/histarium-shared/access.db* /var/lib/histarium-proxy/pending-cutoffs.json
+     /var/lib/histarium-shared/access.db* /var/lib/histarium-proxy/pending-cutoffs.json \
+     /var/lib/histarium-proxy/pending-events.jsonl
 sudo find /var/lib/histarium-runs -mindepth 1 -delete
 sudo python3 -m deploy up && sudo python3 -m deploy enroll     # then enroll a passkey again
 ```

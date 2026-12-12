@@ -5,7 +5,9 @@ The proxy container holds no store it can write, no launcher socket and no runne
 ``shared_data/control_plane_rpc.py``):
 
 ``ProxyEvents``    ``emit`` like ``events.SecurityEventPipeline``: the summary is redacted here (this process
-                   holds the credential literals), then sent as ``emit_event``. A failure is logged, never raised:
+                   holds the credential literals), the event gets its id and time, then it is sent as
+                   ``emit_event``. One the operator cannot take is kept in ``<proxy_state_dir>/pending-events.jsonl``
+                   and sent again, in order, until it is confirmed, also after a proxy restart. Never raises:
                    callers are refusals.
 ``ProxyStopper``   a ``stop_sandbox`` match. The sandbox is blocked here at once (every token check for it fails
                    and its open streams and tunnels are closed), then ``cut_off`` (naming the matched rules) asks
@@ -32,12 +34,14 @@ import json
 import logging
 import os
 import secrets
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+from shared_data.common import new_opaque_id
 from shared_data.control_plane_rpc import AckCutoff, CutOff, CutOffDone, Done, EmitEvent, RecordGap
 from shared_data.definitions import SecretRuleAction
 from shared_data.operator_api import SecurityEventKind, Severity
@@ -55,10 +59,62 @@ SUMMARY_MAX_CHARS = 2048
 CUTOFF_RETRY_SECONDS = (0.5, 1.0, 2.0, 5.0)
 
 
+OUTBOX_MAX_EVENTS = 10_000  # events kept on disk while the operator cannot take them (at most ~25 MiB)
+OUTBOX_REWRITE_EVERY = 100  # delivered events between rewrites of the outbox file while it drains
+EVENT_RETRY_SECONDS = (0.5, 1.0, 2.0, 5.0)
+
+
 class ProxyEvents:
-    def __init__(self, rpc: RpcClient) -> None:
+    """Security events for the operator, never lost to an operator that is down or busy.
+
+    An event gets its id and time here, when it is seen. While nothing is waiting it is sent at once; if the
+    operator cannot take it (unreachable, or its rate limit), it is appended to ``outbox_file`` (one JSON line,
+    fsynced) and a background task sends what waits there in order, retrying, so later events queue behind it.
+    The file is rewritten as events are confirmed (every ``OUTBOX_REWRITE_EVERY`` and when it empties); a restart
+    may resend some, which the operator records once (by id). At start, ``resume_pending`` loads the file; only a
+    torn last line (a crash during an append) is dropped, anything else unreadable stops the proxy, like the
+    pending cutoffs. An event the operator refuses for good (not a sandbox it started) is logged and dropped. Past
+    ``OUTBOX_MAX_EVENTS`` new events are dropped and counted (``dropped``), with a critical log line."""
+
+    def __init__(self, rpc: RpcClient, *, outbox_file: Path) -> None:
         self._rpc = rpc
-        self.failed = 0
+        self._file = outbox_file
+        self._queue: deque[EmitEvent] = deque()
+        self._lock = asyncio.Lock()  # the queue and the file change together
+        self._wake = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+        self.failed = 0  # events refused for good, or built invalid
+        self.dropped = 0  # events dropped because the outbox was full
+
+    def resume_pending(self) -> None:
+        """At start: load the events a previous run of this process could not deliver."""
+        try:
+            lines = self._file.read_text(encoding="utf-8").split("\n")
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            logger.critical("pending events unreadable (%s); refusing to start without them", exc)
+            raise
+        if lines and lines[-1] == "":
+            lines.pop()
+        for index, line in enumerate(lines):
+            try:
+                self._queue.append(EmitEvent.model_validate_json(line))
+            except ValueError:
+                if index == len(lines) - 1:  # torn by a crash during the append: that event never got further
+                    logger.critical("the last pending event was cut short by a crash and is lost")
+                    continue
+                logger.critical("pending event %d is malformed; refusing to start without it", index + 1)
+                raise ValueError(f"{self._file} is malformed") from None
+        if self._queue:
+            logger.critical("%d security event(s) not yet delivered to the operator; sending them first",
+                            len(self._queue))  # fmt: skip
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._drain())
+            if self._queue:
+                self._wake.set()
 
     async def emit(
         self,
@@ -74,12 +130,107 @@ class ProxyEvents:
     ) -> None:
         text = redact(summary).replace("\n", " ").strip()[:SUMMARY_MAX_CHARS] or kind.value
         try:
-            event = EmitEvent(sandbox=sandbox, session_id=session_id, kind=kind, severity=severity, summary=text,
-                              rule_name=rule_name, rule_action=rule_action)  # fmt: skip
-            await self._rpc.call(event, Done)
-        except (RpcUnavailable, RpcRefused, ValueError) as exc:
+            event = EmitEvent(event_id=new_opaque_id(), occurred_at=utc_now(), sandbox=sandbox, session_id=session_id,
+                              kind=kind, severity=severity, summary=text, rule_name=rule_name,
+                              rule_action=rule_action)  # fmt: skip
+        except ValueError as exc:
             self.failed += 1
-            logger.error("security event %s for %s could not be sent to the operator: %s", kind.value, sandbox, exc)
+            logger.error("security event %s for %s is invalid and was not sent: %s", kind.value, sandbox, exc)
+            return
+        if not self._queue:  # nothing waits: send it now, keep it only if the operator cannot take it
+            outcome = await self._send(event)
+            if outcome != "retry":
+                return
+        await self._keep(event)
+
+    async def _send(self, event: EmitEvent) -> str:
+        """``sent``, ``refused`` (for good, logged) or ``retry`` (unreachable or rate limited)."""
+        try:
+            await self._rpc.call(event, Done)
+        except RpcUnavailable:
+            return "retry"
+        except RpcRefused as exc:
+            if exc.error.detail == "rate limited":
+                return "retry"
+            self.failed += 1
+            logger.error("security event %s for %s was refused by the operator: %s", event.kind.value,
+                         event.sandbox, exc)  # fmt: skip
+            return "refused"
+        return "sent"
+
+    async def _keep(self, event: EmitEvent) -> None:
+        async with self._lock:
+            if len(self._queue) >= OUTBOX_MAX_EVENTS:
+                self.dropped += 1
+                logger.critical("security event %s for %s lost: %d events already wait for the operator",
+                                event.kind.value, event.sandbox, len(self._queue))  # fmt: skip
+                return
+            if not self._queue:
+                logger.error("the operator cannot take security events now; keeping them in %s", self._file.name)
+            self._queue.append(event)
+            try:
+                await asyncio.to_thread(self._append, event)
+            except OSError as exc:
+                logger.critical("security event %s for %s could not be kept on disk (%s); held in memory only",
+                                event.kind.value, event.sandbox, exc)  # fmt: skip
+        self._wake.set()
+
+    def _append(self, event: EmitEvent) -> None:
+        self._file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self._file, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+            handle.write(event.model_dump_json() + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _rewrite(self, events: list[EmitEvent]) -> None:
+        if not events:
+            with contextlib.suppress(FileNotFoundError):
+                self._file.unlink()
+            return
+        tmp = self._file.with_name(f".{self._file.name}.{secrets.token_hex(6)}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("".join(e.model_dump_json() + "\n" for e in events))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, self._file)
+
+    async def _drain(self) -> None:
+        while True:
+            await self._wake.wait()
+            self._wake.clear()
+            attempt = 0
+            confirmed = 0
+            while self._queue:
+                outcome = await self._send(self._queue[0])
+                if outcome == "retry":
+                    await asyncio.sleep(EVENT_RETRY_SECONDS[min(attempt, len(EVENT_RETRY_SECONDS) - 1)])
+                    attempt += 1
+                    continue
+                attempt = 0
+                async with self._lock:
+                    self._queue.popleft()
+                    confirmed += 1
+                    if confirmed % OUTBOX_REWRITE_EVERY == 0 or not self._queue:
+                        await self._save()
+            if confirmed:
+                logger.warning("%d kept security event(s) delivered to the operator", confirmed)
+
+    async def _save(self) -> None:
+        try:
+            await asyncio.to_thread(self._rewrite, list(self._queue))
+        except OSError as exc:  # the file keeps events already delivered: resent after a restart, recorded once
+            logger.error("the pending events file could not be rewritten: %s", exc)
+
+    @property
+    def pending(self) -> int:
+        return len(self._queue)
+
+    async def aclose(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
 
 
 class ProxyStopper:
