@@ -4,7 +4,8 @@ It polls the store the way the live stream does (``operator_app/live.py``), from
 
 - a hook event ``waiting_for_permission`` (any harness), or a new pending exit-point approval -> ``approval_needed``;
 - a hook event ``turn_finished`` / ``turn_failed`` of a session's main agent -> ``turn_finished`` / ``turn_failed``;
-- a security event ``access_cut_off`` (a freeze, whatever triggered it) -> ``security_stop``.
+- a security event ``access_cut_off`` (a freeze, whatever triggered it) -> ``security_stop``;
+- a security event ``budget_reached`` (a run waits for the operator to continue it) -> ``budget_reached``.
 
 A notice carries only its kind, the sandbox and the session (``PushNotice``); the service worker shows a fixed text
 for the kind. The same kind for the same session is sent at most once per ``REPEAT_SECONDS``, and at most
@@ -41,9 +42,15 @@ TTL_SECONDS = {  # how long a push service keeps a notice for a browser that is 
     NotificationKind.TURN_FINISHED: 3600,
     NotificationKind.TURN_FAILED: 3600,
     NotificationKind.SECURITY_STOP: 24 * 3600,
+    NotificationKind.BUDGET_REACHED: 24 * 3600,
     NotificationKind.TEST: 300,
 }
-URGENT = frozenset({NotificationKind.APPROVAL_NEEDED, NotificationKind.SECURITY_STOP, NotificationKind.TEST})
+URGENT = frozenset({NotificationKind.APPROVAL_NEEDED, NotificationKind.SECURITY_STOP, NotificationKind.BUDGET_REACHED,
+                    NotificationKind.TEST})
+_EVENT_KINDS = {
+    SecurityEventKind.ACCESS_CUT_OFF: NotificationKind.SECURITY_STOP,
+    SecurityEventKind.BUDGET_REACHED: NotificationKind.BUDGET_REACHED,
+}
 _HOOK_KINDS = {
     HookEventKind.WAITING_FOR_PERMISSION: NotificationKind.APPROVAL_NEEDED,
     HookEventKind.TURN_FINISHED: NotificationKind.TURN_FINISHED,
@@ -100,8 +107,9 @@ class Notifier:
         notices: list[PushNotice] = []
         for seq, event in await store.run(lambda s: s.security_events_after(sec, limit=500)):
             sec = seq
-            if event.kind is SecurityEventKind.ACCESS_CUT_OFF:
-                notices.append(PushNotice(kind=NotificationKind.SECURITY_STOP, sandbox=event.sandbox, at=utc_now()))
+            kind = _EVENT_KINDS.get(event.kind)
+            if kind is not None:
+                notices.append(PushNotice(kind=kind, sandbox=event.sandbox, at=utc_now()))
         for seq, recorded in await store.run(lambda s: s.hook_events_after(hook, limit=500)):
             hook = seq
             report = recorded.report

@@ -6,7 +6,7 @@ Frames (``shared_data.operator_api.LiveUpdate``):
 - ``hook_event``: every sandbox-reported hook event with the session status the
   control plane derived from it;
 - ``sandbox``: a ``SandboxSummary`` whenever a started sandbox's launcher state,
-  access state or sessions change (and for each one on connect);
+  access state, sessions or run usage change (and for each one on connect);
 - ``approvals``: the complete pending list on connect and whenever it changes;
 - ``credential_notices``: the providers whose credential was refused (``credential_notices.py``), on
   connect and whenever the list changes.
@@ -126,6 +126,7 @@ async def live_updates(
             name = record.name
             sessions = await store.run(lambda s: s.list_sessions(name))
             state_key = (record.state, record.access, record.suspension, record.started_at, record.outcome_request,
+                         record.usage,
                          tuple((x.session_id, x.process_state, x.harness_status, x.ended_at, x.last_prompt)
                                for x in sessions))  # fmt: skip
             if sandbox_keys.get(name) == state_key:

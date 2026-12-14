@@ -7,7 +7,7 @@ a passkey assertion bound to the action and its parameters, consumed in the
 same request) is required for shutting down a frozen or cut-off sandbox (it
 destroys the frozen container, the evidence), resuming a frozen sandbox (the
 confirmation names what froze it and when), starting a sandbox after a security
-stop, approval-hold changes and approving an approval request. Recorded runs
+stop, approval-hold changes, approving an approval request and continuing a run past its budget. Recorded runs
 (their timelines, file changes and commits) are ``runs_routes.py``.
 """
 
@@ -38,6 +38,7 @@ from shared_data.operator_api import (
 
 from .. import approvals
 from ..security_stop import describe_suspension
+from ..supervisor.supervisor import describe_usage
 from .api_support import (
     ApiError,
     Operator,
@@ -165,6 +166,23 @@ async def resume(name: str, request: Request, services: Services, op: Operator) 
                           device=op.record.credential_id)  # fmt: skip
     return model_response(await services.supervisor.resume(name, expected_cutoff=cutoff,
                                                            frozen_at=suspension.frozen_at))  # fmt: skip
+
+
+@router.post("/sandboxes/{name}/budget/continue")
+async def continue_budget(name: str, request: Request, services: Services, op: Operator) -> Response:
+    """Let a run that reached its budget continue: one more budget from what it has used. Needs a passkey step-up
+    bound to this wait (the moment the budget was reached), which says what has been used."""
+    name = _known(services, name)
+    record = await services.supervisor.store.run(lambda s: s.get_sandbox(name))
+    usage = record.usage if record is not None else None
+    if usage is None or usage.reached_at is None:
+        raise ApiError(409, "not_over_budget", f"{name} is not waiting on its budget")
+    action = StepUpAction("continue_budget", {"sandbox": name, "reached_at": usage.reached_at.isoformat()},
+                          f"Continue {name} past its budget: it has used {describe_usage(usage)}")  # fmt: skip
+    await require_step_up(request, op, action)
+    services.audit.record("budget_continue", sandbox=name, tokens=usage.tokens, tool_calls=usage.tool_calls,
+                          device=op.record.credential_id)  # fmt: skip
+    return model_response(await services.supervisor.continue_budget(name))
 
 
 # -- harness sessions ---------------------------------------------------------------

@@ -99,14 +99,17 @@ export function Guide() {
           <p>
             The bar at the bottom: security events from every sandbox. Collapsed it shows how many are new and the
             latest one, and turns red when a new one is a warning or worse; ▴ opens it, ▾ closes it. Yellow approval
-            banners at the top wait for your decision and never collapse.
+            banners at the top wait for your decision and never collapse. A <strong>Budget reached</strong> banner
+            means a run has used its budget (set in its <code>sandbox.yaml</code>) and its next model request waits;
+            <strong>Continue</strong> asks for your passkey and allows one more budget. A sandbox's Details show its
+            budget and what the live run has used.
           </p>
         </section>
         <section>
           <h3>Notifications</h3>
           <p>
             Settings › <strong>Notifications on this device</strong> (when the server sends them) tells you when a
-            session needs your answer, finishes or fails its turn, or a sandbox is frozen. A notification says only
+            session needs your answer, finishes or fails its turn, a run reaches its budget, or a sandbox is frozen. A notification says only
             that, never what was asked or done; tap it to open that session's terminal and answer there. On an
             iPhone or iPad, add this page to the home screen and turn notifications on from there.
           </p>

@@ -15,7 +15,13 @@ request, in this order, before anything is sent upstream:
 2. Network binding (``binding.py``): the connection must arrive on the token's
    own sandbox network.
 3. Per-session rate limit (refused requests count too, so a sandbox cannot
-   flood the event feed and logs with refusals).
+   flood the event feed and logs with refusals). Then the run budget: while the
+   sandbox's live run is over its ``budget`` (``access.db``'s
+   ``budget_reached``, set by the operator), an inference request
+   (``RECORDED_PATHS``) waits up to ``BUDGET_WAIT_SECONDS`` for the operator's
+   Continue, re-checking the token every ``BUDGET_POLL_SECONDS`` (a freeze
+   answers the retryable 503, an ended session 401); still over budget, it gets
+   429 with ``Retry-After``. Nothing is sent upstream meanwhile.
 4. Provider policy: the provider in the path must be the token's provider
    (bound by its harness) and one of the sandbox's ``allowed_providers`` from
    its definition snapshot; the method, path and query parameters must be in
@@ -223,6 +229,29 @@ FORWARDED_RESPONSE_HEADERS = frozenset(
 
 def _forwarded_request_headers(request: web.Request) -> list[tuple[str, str]]:
     return [(name, value) for name, value in request.headers.items() if name.lower() in FORWARDED_REQUEST_HEADERS]
+
+
+BUDGET_WAIT_SECONDS = 240.0  # under the harnesses' own request timeouts
+BUDGET_POLL_SECONDS = 1.0
+BUDGET_RETRY_AFTER_SECONDS = 30
+BUDGET_MESSAGE = "this run reached its Histarium budget; the operator must continue it before more model requests"
+
+
+async def _wait_for_budget(ctx: SandboxFacingContext, token_hash: str) -> web.Response | None:
+    """Hold an inference request while its sandbox's run is over budget: None once the operator continued it, else
+    the answer (retryable: the harness tries again, and after a Continue the next attempt goes through)."""
+    for _ in range(int(BUDGET_WAIT_SECONDS / BUDGET_POLL_SECONDS)):
+        await asyncio.sleep(BUDGET_POLL_SECONDS)
+        check = await ctx.check_token(token_hash)
+        if check.status is TokenStatus.SUSPENDED:
+            return _suspended()
+        if not check.valid:
+            return _error(401, "authentication_error", "invalid session credential")
+        if not check.budget_reached:
+            return None
+    response = _error(429, "rate_limit_error", BUDGET_MESSAGE)
+    response.headers["Retry-After"] = str(BUDGET_RETRY_AFTER_SECONDS)
+    return response
 
 
 def _error(status: int, kind: str, message: str) -> web.Response:
@@ -464,9 +493,13 @@ async def _handle_proxy(request: web.Request) -> web.StreamResponse:
         )
         return _error(401, "authentication_error", "invalid session credential")
 
-    # 3. Per-session rate limit, before anything that writes an event or a log line.
+    # 3. Per-session rate limit, before anything that writes an event or a log line; then the run budget.
     if not await ctx.session_limiter.allow(binding.session_id):
         return _error(429, "rate_limit_error", "too many requests for this session")
+    if check.budget_reached and path in RECORDED_PATHS:
+        waited = await _wait_for_budget(ctx, token_hash)
+        if waited is not None:
+            return waited
 
     # 4. Provider and endpoint policy.
     record = await ctx.sandbox(binding.sandbox)

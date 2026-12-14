@@ -76,7 +76,8 @@ def cutoff_from_row(row: sqlite3.Row) -> CutoffRecord:
 
 def check_token(conn: sqlite3.Connection, token_hash: str, prefix: str) -> TokenCheck:
     row = conn.execute(
-        f"SELECT t.sandbox, t.session_id, t.harness, t.provider, t.revoked_at, b.access FROM {prefix}session_tokens t "
+        f"SELECT t.sandbox, t.session_id, t.harness, t.provider, t.revoked_at, b.access, b.budget_reached "
+        f"FROM {prefix}session_tokens t "
         f"JOIN {prefix}sandboxes b ON b.name = t.sandbox WHERE t.token_hash = ?",
         (token_hash,),
     ).fetchone()
@@ -96,7 +97,7 @@ def check_token(conn: sqlite3.Connection, token_hash: str, prefix: str) -> Token
         status = TokenStatus.ACCESS_CUT_OFF
     else:
         status = TokenStatus.VALID
-    return TokenCheck(status, token_hash, binding)
+    return TokenCheck(status, token_hash, binding, budget_reached=bool(row["budget_reached"]))
 
 
 def live_token_hashes(conn: sqlite3.Connection, token_hashes: Iterable[str], prefix: str) -> set[str]:

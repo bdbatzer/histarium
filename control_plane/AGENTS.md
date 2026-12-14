@@ -649,6 +649,7 @@ GET  /api/sandboxes/{name}/runs/{run_id}/{files,commits,graph}?at=   GET .../fil
 DELETE /api/sandboxes/{name}/runs/{run_id}*  (409 run_live for the live run)
 GET  /api/providers/{provider}/status      POST /api/providers/{provider}/sign-in*   (provider_routes.py)
 GET  /api/providers/{provider}/sign-in/{flow_id}   POST .../sign-in/{flow_id}/code  {code}
+POST /api/sandboxes/{name}/budget/continue*   (409 not_over_budget)
 GET  /api/notifications                    PUT/DELETE /api/notifications/subscription   POST /api/notifications/test
 GET  /sw.js                                (the service worker, at the root for its scope; no-cache)
 GET  /  and /static/*                      (the built operator UI from operator_ui/; fixed file names, no-store)
@@ -690,12 +691,24 @@ bound to the passkey of the session that made it (`push_subscriptions` table; `r
 DELETE removes only the signed-in passkey's). The `Notifier` (started in the lifespan) polls the store once a second
 from the newest events at start: hook `waiting_for_permission` and a new pending approval -> `approval_needed`, hook
 `turn_finished`/`turn_failed` of a main agent (no `parent_agent_id`) -> the same, security event `access_cut_off` ->
-`security_stop`. A notice (`PushNotice`: kind, sandbox, session, time; nothing else) is encrypted per browser
+`security_stop`, `budget_reached` -> the same. A notice (`PushNotice`: kind, sandbox, session, time; nothing else) is encrypted per browser
 (`aes128gcm`, one record, fresh key and salt) and posted with VAPID, `TTL` and `Urgency` (high for approvals and
 stops). At most one per kind and session every 30 s, 30 a minute in all; a push service's 404/410 forgets the
 subscription; any other failure is logged and the notice dropped. `POST /api/notifications/test` sends a `test`
 notice to the signed-in passkey's browsers (502 `push_not_delivered` if none took it). Nothing waits on a notice and
 none approves anything.
+
+**Run budgets.** `budget` in `sandbox.yaml` (`RunBudget`: tokens and/or tool calls). The proxy parses each reply's
+provider-reported usage (`observability/proxy_activity.py`: `anthropic_usage`, `openai_usage`, `google_usage`) and
+sends it on the last `RecordExchange` part (`TokenUsage`); `OperatorRpc.deliver` counts every complete exchange
+against the live run (`SessionSupervisor.count_usage` -> `Store.add_usage`: tokens = input - cached + output, tool
+calls = the reply's `tool_call` items; a reply for an earlier run is not counted). The `RunUsage` is in
+`sandboxes.usage_json`, reset on each Start (`record_sandbox_started`). The first time a run is over, the store sets
+`access.sandboxes.budget_reached` and publishes; the event is `budget_reached`. The proxy sees the flag in
+`TokenCheck` and holds an inference request (`model_proxy._wait_for_budget`: polls `access.db` each second up to
+`BUDGET_WAIT_SECONDS`, then 429 with `Retry-After`; a suspension or a revoked token while waiting answers as usual).
+Continue (`POST /api/sandboxes/{name}/budget/continue`, step-up naming the use) sets the allowances to used plus one
+budget, clears the flag and emits `budget_continued`.
 
 **Reading workspaces (`src/workspace_files/`).** Every read is through `walk.py`:
 component-wise `O_NOFOLLOW` opens relative to directory fds, `O_NONBLOCK` +

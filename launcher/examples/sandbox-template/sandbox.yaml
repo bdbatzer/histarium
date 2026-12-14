@@ -11,6 +11,10 @@ limits: {memory_mib: 4096, cpus: 2, pids: 1024}
 # Required, no default: a frozen sandbox (Emergency freeze, or a stop_sandbox rule below) that is not resumed
 # within this many minutes (1 to 10080) is shut down: container destroyed, tokens revoked, run sealed.
 security: {freeze_timeout_minutes: 60}
+# Optional: a budget per run (Start to Shut down). Tokens are what the providers report (input without prompt-cache
+# reads, plus output); tool calls are the models' calls. Past either, the next model request waits until you press
+# Continue (passkey), which allows one more budget. Without it, runs are counted and never held.
+# budget: {tokens: 20000000, tool_calls: 2000}
 # Optional: the author and committer of the agents' commits (.git/config is read-only in the sandbox).
 # git_identity: {name: Example Agents, email: example-agents@example.com}
 # The only secret rules there are; a request matching one is refused (block), warned about or stops the

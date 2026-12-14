@@ -14,9 +14,10 @@ the proxy read ``access.db`` without write access to anything.
 ``access.db``
     ``meta``             schema version and the revocation epoch (bumped on every token revocation or access
                          cutoff, so open streams and tunnels in both containers are re-checked).
-    ``sandboxes``        per sandbox: launcher-observed state, access (enabled / suspended / cut_off) and the
+    ``sandboxes``        per sandbox: launcher-observed state, access (enabled / suspended / cut_off), the
                          definition snapshot taken at start (secret rules, harnesses, extra domains, the freeze
-                         timeout).
+                         timeout) and ``budget_reached`` (the live run reached its budget: the proxy holds its model
+                         requests until the operator continues it).
     ``session_tokens``   SHA-256 of each session token (never the token), bound to sandbox, session, harness and
                          provider; revocation time. Ending a session revokes its tokens in the same transaction.
     ``cutoffs``          one row per freeze (a suspension) or graceful stop; each side acknowledges it after closing
@@ -28,7 +29,8 @@ the proxy read ``access.db`` without write access to anything.
     ``sandboxes``        the operator's side of each sandbox: when its state was observed, why access changed,
                          when it started, its live run, a freeze or shut down the launcher has not confirmed
                          yet (``OutcomeRequest``, kept and retried until it is), and while it is frozen why and
-                         until when (``Suspension``: its trigger and the freeze timeout's deadline).
+                         until when (``Suspension``: its trigger and the freeze timeout's deadline), and what its
+                         live run has used and may use (``RunUsage``).
     ``sessions``         harness sessions: runner-reported process state, hook-reported status, ``last_prompt``.
     ``approvals``        exit-point approval requests (``ApprovalRequest``) plus decision and use times.
     ``security_events``  append-only (triggers refuse UPDATE and DELETE).
@@ -47,7 +49,7 @@ the state (``Store`` says how) and starts afresh.
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 11  # 11: push_subscriptions
+SCHEMA_VERSION = 11  # 11: push_subscriptions, run usage and budgets
 
 ACCESS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS access.meta (
@@ -60,7 +62,8 @@ CREATE TABLE IF NOT EXISTS access.sandboxes (
     state TEXT NOT NULL,
     access TEXT NOT NULL DEFAULT 'enabled' CHECK (access IN ('enabled', 'suspended', 'cut_off')),
     definition_json TEXT,
-    definition_sha256 TEXT
+    definition_sha256 TEXT,
+    budget_reached INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS access.session_tokens (
@@ -106,7 +109,8 @@ CREATE TABLE IF NOT EXISTS sandboxes (
     started_at TEXT,
     run_id TEXT,
     outcome_request_json TEXT,
-    suspension_json TEXT
+    suspension_json TEXT,
+    usage_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (

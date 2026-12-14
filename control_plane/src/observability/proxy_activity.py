@@ -114,9 +114,57 @@ class ParsedRequest:
 
 
 @dataclass(frozen=True)
+class Usage:
+    """A reply's token usage as its provider reported it (``shared_data.control_plane_rpc.TokenUsage``)."""
+
+    input_tokens: int  # all input, prompt-cache reads included
+    cached_input_tokens: int
+    output_tokens: int  # reasoning included
+
+
+@dataclass(frozen=True)
 class ParsedResponse:
     model: str
     items: tuple[Item, ...]
+    usage: Usage | None = None
+
+
+def _count(value: Any) -> int:
+    """A token count from a provider's JSON: a non-negative int (bool is not one), else 0."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _usage(input_tokens: int, cached: int, output_tokens: int) -> Usage:
+    return Usage(input_tokens, min(cached, input_tokens), output_tokens)
+
+
+def anthropic_usage(usage: Any) -> Usage | None:
+    """Messages API ``usage``: ``input_tokens`` excludes the cache, which ``cache_creation_input_tokens`` (written)
+    and ``cache_read_input_tokens`` (read) add to."""
+    if not isinstance(usage, dict):
+        return None
+    read = _count(usage.get("cache_read_input_tokens"))
+    total = _count(usage.get("input_tokens")) + _count(usage.get("cache_creation_input_tokens")) + read
+    return _usage(total, read, _count(usage.get("output_tokens")))
+
+
+def openai_usage(usage: Any) -> Usage | None:
+    """Responses API ``usage``: ``input_tokens`` includes ``input_tokens_details.cached_tokens``; ``output_tokens``
+    includes reasoning."""
+    if not isinstance(usage, dict):
+        return None
+    details = usage.get("input_tokens_details")
+    cached = _count(details.get("cached_tokens")) if isinstance(details, dict) else 0
+    return _usage(_count(usage.get("input_tokens")), cached, _count(usage.get("output_tokens")))
+
+
+def google_usage(metadata: Any) -> Usage | None:
+    """Code Assist ``usageMetadata``: ``promptTokenCount`` includes ``cachedContentTokenCount``; output is
+    ``candidatesTokenCount`` plus ``thoughtsTokenCount``."""
+    if not isinstance(metadata, dict):
+        return None
+    return _usage(_count(metadata.get("promptTokenCount")), _count(metadata.get("cachedContentTokenCount")),
+                  _count(metadata.get("candidatesTokenCount")) + _count(metadata.get("thoughtsTokenCount")))
 
 
 def _loads(raw: str | bytes) -> Any:
@@ -319,6 +367,7 @@ def _google_part(part: Any, role: str, calls: dict[str, int]) -> Item | None:
 def _google_response(events: list[dict[str, Any]], calls: dict[str, int]) -> ParsedResponse:
     """Code Assist chunks (``{"response": {...}}``): the candidates' parts in order, adjacent text joined."""
     model = "unknown"
+    usage: Usage | None = None
     parts: list[dict[str, Any]] = []
     for event in events:
         response = event.get("response") if isinstance(event.get("response"), dict) else None
@@ -326,6 +375,8 @@ def _google_response(events: list[dict[str, Any]], calls: dict[str, int]) -> Par
             continue
         if isinstance(response.get("modelVersion"), str):
             model = response["modelVersion"]
+        if isinstance(response.get("usageMetadata"), dict):  # each chunk's is cumulative: the last one counts
+            usage = google_usage(response["usageMetadata"])
         candidates = response.get("candidates")
         first = candidates[0] if isinstance(candidates, list) and candidates else None
         content = first.get("content") if isinstance(first, dict) else None
@@ -339,7 +390,8 @@ def _google_response(events: list[dict[str, Any]], calls: dict[str, int]) -> Par
             else:
                 parts.append(dict(part))
     counts = dict(calls)
-    return ParsedResponse(model, tuple(i for p in parts if (i := _google_part(p, "assistant", counts)) is not None))
+    items = tuple(i for p in parts if (i := _google_part(p, "assistant", counts)) is not None)
+    return ParsedResponse(model, items, usage)
 
 
 def _codex_thread(metadata: Any) -> CodexThread | None:
@@ -477,11 +529,13 @@ def parse_response(provider: str, content_type: str | None, body: bytes, *,
     if provider == "anthropic":
         content = parsed.get("content")
         blocks = content if isinstance(content, list) else []
-        return ParsedResponse(model, tuple(i for b in blocks if (i := _anthropic_block(b, "assistant")) is not None))
+        items = tuple(i for b in blocks if (i := _anthropic_block(b, "assistant")) is not None)
+        return ParsedResponse(model, items, anthropic_usage(parsed.get("usage")))
     if provider == "openai":
         output = parsed.get("output")
         entries = output if isinstance(output, list) else []
-        return ParsedResponse(model, tuple(i for e in entries for i in _openai_item(e, from_request=False)))
+        items = tuple(i for e in entries for i in _openai_item(e, from_request=False))
+        return ParsedResponse(model, items, openai_usage(parsed.get("usage")))
     return ParsedResponse(model, ())
 
 
@@ -507,10 +561,15 @@ def _sse_events(body: bytes) -> list[dict[str, Any]]:
 def _anthropic_sse(events: list[dict[str, Any]]) -> ParsedResponse:
     model = "unknown"
     blocks: dict[int, dict[str, Any]] = {}
+    usage: dict[str, Any] | None = None  # message_start's, updated by each message_delta (cumulative counts)
     for event in events:
         kind = event.get("type")
         if kind == "message_start" and isinstance(event.get("message"), dict):
             model = str(event["message"].get("model", model))
+            if isinstance(event["message"].get("usage"), dict):
+                usage = dict(event["message"]["usage"])
+        elif kind == "message_delta" and isinstance(event.get("usage"), dict):
+            usage = {**(usage or {}), **{k: v for k, v in event["usage"].items() if v is not None}}
         elif kind == "content_block_start" and isinstance(event.get("content_block"), dict):
             index = event.get("index")
             block = dict(event["content_block"])
@@ -538,17 +597,20 @@ def _anthropic_sse(events: list[dict[str, Any]]) -> ParsedResponse:
         item = _anthropic_block(block, "assistant")
         if item is not None:
             items.append(item)
-    return ParsedResponse(model, tuple(items))
+    return ParsedResponse(model, tuple(items), anthropic_usage(usage))
 
 
 def _openai_sse(events: list[dict[str, Any]]) -> ParsedResponse:
     model = "unknown"
     done: list[Any] = []
     completed: list[Any] | None = None
+    usage: Usage | None = None
     for event in events:
         response = event.get("response")
         if isinstance(response, dict) and response.get("model"):
             model = str(response["model"])
+        if isinstance(response, dict) and isinstance(response.get("usage"), dict):
+            usage = openai_usage(response["usage"])
         kind = event.get("type")
         if kind == "response.output_item.done" and isinstance(event.get("item"), dict):
             done.append(event["item"])
@@ -556,7 +618,7 @@ def _openai_sse(events: list[dict[str, Any]]) -> ParsedResponse:
                 and isinstance(response.get("output"), list):  # fmt: skip
             completed = response["output"]
     entries = done if done else (completed or [])
-    return ParsedResponse(model, tuple(i for e in entries for i in _openai_item(e, from_request=False)))
+    return ParsedResponse(model, tuple(i for e in entries for i in _openai_item(e, from_request=False)), usage)
 
 
 def tool_result_text(content: Any) -> str:

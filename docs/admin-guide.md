@@ -435,6 +435,7 @@ The schema is `shared_data/definitions.py` (`ProjectDefinition`); it is strict a
 | `secret_rules` | no | up to 128 rules, each `name`, `action` (`warn`: record and send; `block`: refuse; `stop_sandbox`: refuse and freeze the sandbox) and exactly one matcher: `contains` (literal, 4 to 4096 characters), `regex` (Python `re`, bounded length) or `shell_sets` (a shell command that sets or exports that environment variable). The most severe matching action applies. Rules are per sandbox; there are no global rules |
 | `limits` | no | `memory_mib` (512 to 262144, default 16384), `cpus` (0.25 to 128, default 8), `pids` (64 to 32768, default 1024) |
 | `git_identity` | no | `name` and `email` for the agents' commits |
+| `budget` | no | per run: `tokens` (at least 1000) and/or `tool_calls` (at least 1). Tokens are the providers' own counts: input without prompt-cache reads, plus output (reasoning included). Past either, the proxy holds the next model request (up to 4 minutes, then a retryable 429) until the operator continues the run; each Continue allows one more budget from what was used. Without it, runs are counted and never held |
 | `mcp_tools` | no | up to 32 MCP servers. `kind: sandbox` with `name` and `command` (an argv list) runs inside the cage as the harness's child, with no extra environment or credentials. `kind: trusted` (control-plane actions such as the oracle) is in the schema but not built yet |
 
 Independent of the rules, the exact credentials the control plane holds trigger `stop_sandbox` wherever they appear
@@ -561,6 +562,10 @@ time; **Runs** in the menu lists past runs, which replay the same views. The Gui
   can resume; nothing in a sandbox and nothing the proxy can do lifts a freeze.
 - **Freeze timeout**: a frozen sandbox not resumed within `security.freeze_timeout_minutes` is shut down
   (`freeze_timed_out` event, run sealed as "frozen, then shut down after the timeout").
+- **Budget reached** (with `budget` in `sandbox.yaml`): a banner names the run's use and the next model request
+  waits. **Continue** (passkey) allows one more budget; events `budget_reached` and `budget_continued`. A request
+  held longer than 4 minutes gets a retryable 429, so a harness may report an error; send the turn again after
+  continuing. A sandbox's Details show its budget and the live run's use.
 - **Shut down while frozen** destroys the frozen container without thawing it and needs a passkey. After a freeze
   ends in a shut down, the sandbox stays cut off and the next Start needs a passkey.
 - **Security events** appear in the bar at the bottom: refused connections (`egress_denied`), refused provider

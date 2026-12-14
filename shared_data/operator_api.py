@@ -76,6 +76,7 @@ from .definitions import (
     MAX_SECRET_RULES,
     ImageRef,
     ProjectDefinition,
+    RunBudget,
     SandboxLimits,
     SandboxMcpTool,
     SecretRuleAction,
@@ -112,6 +113,7 @@ class PolicySummary(ContractModel):
     mcp_tools: tuple[McpToolSummary, ...] = Field(max_length=32)
     limits: SandboxLimits
     freeze_timeout_minutes: Annotated[int, Field(ge=1, le=FREEZE_TIMEOUT_MAX_MINUTES)]  # set only by sandbox.yaml
+    budget: RunBudget | None = None
 
 
 def policy_summary(definition: ProjectDefinition) -> PolicySummary:
@@ -128,6 +130,7 @@ def policy_summary(definition: ProjectDefinition) -> PolicySummary:
         ),
         limits=definition.limits,
         freeze_timeout_minutes=definition.security.freeze_timeout_minutes,
+        budget=definition.budget,
     )
 
 
@@ -322,6 +325,25 @@ class OutcomeRequest(ContractModel):
         return self
 
 
+class RunUsage(ContractModel):
+    """What the live run has used (``definitions.RunBudget`` says what is counted) and, with a ``budget`` in
+    sandbox.yaml, what it may use before its next model request waits. ``reached_at`` is set while it waits;
+    each Continue allows one more budget from what has been used."""
+
+    run_id: OpaqueId
+    tokens: NonNegativeInt
+    tool_calls: NonNegativeInt
+    tokens_allowed: NonNegativeInt | None = None
+    tool_calls_allowed: NonNegativeInt | None = None
+    reached_at: Timestamp | None = None
+    continued: NonNegativeInt = 0
+
+    def over(self) -> bool:
+        return (self.tokens_allowed is not None and self.tokens >= self.tokens_allowed) or (
+            self.tool_calls_allowed is not None and self.tool_calls >= self.tool_calls_allowed
+        )
+
+
 class SandboxSummary(ContractModel):
     """One row of the project list, with its sessions nested."""
 
@@ -337,6 +359,7 @@ class SandboxSummary(ContractModel):
     policy: PolicySummary
     sessions: tuple[SessionView, ...] = Field(default=(), max_length=64)
     pending_approvals: Annotated[int, Field(ge=0, le=1000)] = 0
+    usage: RunUsage | None = None  # the live run's
 
     @model_validator(mode="after")
     def _sessions_belong_here(self) -> SandboxSummary:
@@ -497,6 +520,8 @@ class SecurityEventKind(StrEnum):
     PROXY_MISBEHAVED = "proxy_misbehaved"  # the proxy sent the operator malformed RPC traffic (never when healthy)
     RECORDING_GAP = "recording_gap"  # a model exchange could not be recorded in the run (with the reason)
     HELD_REPLY_DISCARDED = "held_reply_discarded"  # a reply held during a freeze passed the proxy's memory limit
+    BUDGET_REACHED = "budget_reached"  # the live run reached its budget: model requests wait for the operator
+    BUDGET_CONTINUED = "budget_continued"  # the operator continued the run past its budget
 
 
 EVENT_SOURCES_BY_KIND: Mapping[SecurityEventKind, frozenset[EventSource]] = MappingProxyType(
@@ -517,6 +542,8 @@ EVENT_SOURCES_BY_KIND: Mapping[SecurityEventKind, frozenset[EventSource]] = Mapp
         SecurityEventKind.PROXY_MISBEHAVED: frozenset({EventSource.CONTROL_PLANE}),
         SecurityEventKind.RECORDING_GAP: frozenset({EventSource.CONTROL_PLANE, EventSource.PROXY}),
         SecurityEventKind.HELD_REPLY_DISCARDED: frozenset({EventSource.PROXY}),
+        SecurityEventKind.BUDGET_REACHED: frozenset({EventSource.CONTROL_PLANE}),
+        SecurityEventKind.BUDGET_CONTINUED: frozenset({EventSource.CONTROL_PLANE}),
     }
 )
 """Which observer may produce each kind. A sandbox report can never look like a control-plane decision."""
@@ -872,6 +899,7 @@ class NotificationKind(StrEnum):
     TURN_FINISHED = "turn_finished"
     TURN_FAILED = "turn_failed"
     SECURITY_STOP = "security_stop"  # a sandbox's access was cut off (a freeze)
+    BUDGET_REACHED = "budget_reached"  # a run reached its budget and waits for the operator
     TEST = "test"  # "Send a test notification" in Settings
 
 

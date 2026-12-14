@@ -456,6 +456,31 @@ class SandboxSecurity(ContractModel):
     freeze_timeout_minutes: int = Field(ge=1, le=FREEZE_TIMEOUT_MAX_MINUTES)
 
 
+RUN_BUDGET_MAX_TOKENS = 10**12
+RUN_BUDGET_MAX_TOOL_CALLS = 10**9
+
+
+class RunBudget(ContractModel):
+    """``budget``: what one run (Start to Shut down) may use before its next model request waits for the operator.
+
+    ``tokens`` counts what the providers report for every recorded reply: input not read from the provider's prompt
+    cache, plus output (reasoning included). Cache reads are left out: every request sends the whole conversation
+    again, mostly from the cache, and counting it would measure the conversation's length, not the work.
+    ``tool_calls`` counts the tool calls in the replies. At least one is set. When either is reached, the proxy
+    holds the sandbox's next model request until the operator continues the run (passkey), which allows one more
+    budget from what has been used.
+    """
+
+    tokens: int | None = Field(default=None, ge=1000, le=RUN_BUDGET_MAX_TOKENS)
+    tool_calls: int | None = Field(default=None, ge=1, le=RUN_BUDGET_MAX_TOOL_CALLS)
+
+    @model_validator(mode="after")
+    def _something(self) -> RunBudget:
+        if self.tokens is None and self.tool_calls is None:
+            raise ValueError("budget needs tokens, tool_calls or both")
+        return self
+
+
 class GitIdentity(ContractModel):
     """The author and committer git uses in every harness session (``GIT_AUTHOR_*`` and ``GIT_COMMITTER_*``).
 
@@ -520,6 +545,7 @@ class ProjectDefinition(ContractModel):
     mcp_tools: tuple[McpTool, ...] = Field(default=(), max_length=MAX_MCP_TOOLS)
     limits: SandboxLimits = Field(default_factory=SandboxLimits)
     security: SandboxSecurity
+    budget: RunBudget | None = None
     git_identity: GitIdentity | None = None
 
     @field_validator("harnesses")

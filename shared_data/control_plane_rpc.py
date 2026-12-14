@@ -241,9 +241,29 @@ class ParsedRequest(ContractModel):
     request_type: ShortName | None = None  # Code Assist's requestType (``agent``, ``checkpoint``, ...)
 
 
+class TokenUsage(ContractModel):
+    """What the provider reported a reply used (its own count; never the sandbox's)."""
+
+    input_tokens: Count  # all input, prompt-cache reads included
+    cached_input_tokens: Count  # of those, read from the provider's prompt cache
+    output_tokens: Count  # reasoning included
+
+    @model_validator(mode="after")
+    def _cached_within_input(self) -> TokenUsage:
+        if self.cached_input_tokens > self.input_tokens:
+            raise ValueError("cached_input_tokens exceeds input_tokens")
+        return self
+
+    @property
+    def counted(self) -> int:
+        """What a run budget counts (``definitions.RunBudget``): input not read from the cache, plus output."""
+        return self.input_tokens - self.cached_input_tokens + self.output_tokens
+
+
 class ParsedResponse(ContractModel):
     model: ShortName
     items: Annotated[tuple[ParsedItem, ...], Field(max_length=ITEMS_MAX, fail_fast=True)]
+    usage: TokenUsage | None = None  # on the last part only; None when the reply reported none (a cut stream)
 
 
 class SequenceTotals(ContractModel):

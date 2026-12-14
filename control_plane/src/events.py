@@ -82,6 +82,8 @@ DEFAULT_SEVERITY: dict[SecurityEventKind, Severity] = {
     SecurityEventKind.PROXY_MISBEHAVED: Severity.CRITICAL,
     SecurityEventKind.RECORDING_GAP: Severity.WARNING,
     SecurityEventKind.HELD_REPLY_DISCARDED: Severity.WARNING,
+    SecurityEventKind.BUDGET_REACHED: Severity.WARNING,
+    SecurityEventKind.BUDGET_CONTINUED: Severity.INFO,
 }
 
 SEVERITY_FOR_ACTION: dict[SecretRuleAction, Severity] = {

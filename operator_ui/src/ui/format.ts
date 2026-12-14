@@ -1,4 +1,4 @@
-import type { Harness, HarnessStatus, SandboxState, SessionView } from "../api/types";
+import type { Harness, HarnessStatus, RunUsage, SandboxState, SessionView } from "../api/types";
 
 export const HARNESS_NAMES: Record<Harness, string> = {
   "claude-code": "Claude Code",
@@ -33,6 +33,13 @@ export function formatBytes(bytes: number | null | undefined): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+/** "1234567 of 2000000 tokens, 12 tool calls": a run's use against its allowance where it has one (as the server says it). */
+export function usageText(usage: RunUsage): string {
+  const part = (used: number, allowed: number | null, what: string) =>
+    allowed === null ? `${used.toLocaleString("en-US")} ${what}` : `${used.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} ${what}`;
+  return [part(usage.tokens, usage.tokens_allowed, "tokens"), part(usage.tool_calls, usage.tool_calls_allowed, "tool calls")].join(", ");
 }
 
 export function remainingSeconds(iso: string, now: number): number {

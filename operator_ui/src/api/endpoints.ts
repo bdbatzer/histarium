@@ -43,6 +43,8 @@ export function endpoints(client: ApiClient) {
     securityStop: (name: string) => client.post<StopResult>(`${sb(name)}/security-stop`),
     /** Resume a frozen sandbox: the server asks for a passkey (naming what froze it), thaws, then restores access. */
     resume: (name: string) => client.post<SandboxSummary>(`${sb(name)}/resume`),
+    /** Continue a run held at its budget: one more budget from what it has used (the server asks for a passkey). */
+    continueBudget: (name: string) => client.post<SandboxSummary>(`${sb(name)}/budget/continue`),
     openSession: (name: string, harness: Harness, cols: number, rows: number) =>
       client.post<SessionView>(`${sb(name)}/sessions`, { harness, cols, rows }),
     /** Can a new session of this provider's harness work now? (cached 30 s by the control plane) */

@@ -38,6 +38,7 @@ from shared_data.control_plane_rpc import (
     ParsedThread,
     RecordExchange,
     SequenceTotals,
+    TokenUsage,
     encode_envelope,
 )
 
@@ -234,6 +235,15 @@ class _Part:
     tool_names: Content = ""
 
 
+def _token_usage(usage: proxy_activity.Usage | None) -> TokenUsage | None:
+    if usage is None:
+        return None
+    cap = 2**40  # control_plane_rpc.Count
+    return TokenUsage(input_tokens=min(usage.input_tokens, cap),
+                      cached_input_tokens=min(usage.cached_input_tokens, cap),
+                      output_tokens=min(usage.output_tokens, cap))  # fmt: skip
+
+
 def build_exchange(exchange: Exchange, redact: Redact) -> list[tuple[RecordExchange, list[bytes]]] | None:
     """The redacted, parsed exchange as one envelope with its blobs, or several (``part`` 0 to ``parts - 1``) when
     it is larger than one may be: none of it is left out. None when the request is not a conversation the recorder
@@ -246,7 +256,8 @@ def build_exchange(exchange: Exchange, redact: Redact) -> list[tuple[RecordExcha
         response = parse_response(exchange.provider, exchange.response_type, exchange.response_body,
                                   call_counts=request.call_counts)  # fmt: skip
         if exchange.response_status == 200 and exchange.response_body.strip() and not response.items:
-            response = proxy_activity.ParsedResponse(response.model, (unparsed_response(exchange.response_body),))
+            response = proxy_activity.ParsedResponse(response.model, (unparsed_response(exchange.response_body),),
+                                                     response.usage)  # fmt: skip
     thread = request.thread
     cascade = request.cascade
     tool_names = _lines(redact(n) for n in request.tool_names)
@@ -310,7 +321,8 @@ def build_exchange(exchange: Exchange, redact: Redact) -> list[tuple[RecordExcha
                 request_at=exchange.request_at, response_at=exchange.response_at if response is not None else None,
                 held=exchange.held,
                 request=header.model_copy(update={"items": tuple(part.request), "tool_names": part.tool_names}),
-                response=ParsedResponse(model=_short(redact(response.model)), items=tuple(part.response))
+                response=ParsedResponse(model=_short(redact(response.model)), items=tuple(part.response),
+                                        usage=_token_usage(response.usage) if last else None)
                 if has_response and response is not None else None,
                 blobs=tuple(part.blobs.refs),
             ))  # fmt: skip

@@ -71,7 +71,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from shared_data.common import EventSource, Harness
-from shared_data.definitions import ProjectDefinition
+from shared_data.definitions import ProjectDefinition, RunBudget
 from shared_data.launcher import LauncherMessage, LauncherReason, SandboxState
 from shared_data.operator_api import (
     HARNESS_STATUS_AFTER_HOOK,
@@ -88,6 +88,7 @@ from shared_data.operator_api import (
     HarnessStatus,
     OutcomeRequest,
     RequestedOutcome,
+    RunUsage,
     SecurityEvent,
     SessionProcessState,
     ShutdownCause,
@@ -190,6 +191,14 @@ class FreezeTimeouts:
 
 
 GONE_STATES = frozenset({SandboxState.STOPPED, SandboxState.ABSENT})  # no process of the sandbox exists
+
+
+def _live_usage(raw: str | None, run_id: str | None) -> RunUsage | None:
+    """The stored usage when it is the live run's."""
+    if raw is None or run_id is None:
+        return None
+    usage = RunUsage.model_validate_json(raw)
+    return usage if usage.run_id == run_id else None
 
 
 def _opt_time(value: str | None) -> datetime | None:
@@ -381,7 +390,8 @@ class Store:
 
     _SANDBOX_SELECT = (
         "SELECT s.name, a.state, s.state_observed_at, a.access, s.access_changed_at, s.access_reason, "
-        "a.definition_json, a.definition_sha256, s.started_at, s.run_id, s.outcome_request_json, s.suspension_json "
+        "a.definition_json, a.definition_sha256, s.started_at, s.run_id, s.outcome_request_json, s.suspension_json, "
+        "s.usage_json "
         "FROM sandboxes s JOIN access.sandboxes a ON a.name = s.name"
     )
 
@@ -403,6 +413,7 @@ class Store:
             if row["outcome_request_json"]
             else None,
             suspension=Suspension.model_validate_json(row["suspension_json"]) if row["suspension_json"] else None,
+            usage=_live_usage(row["usage_json"], row["run_id"]),
         )
 
     @staticmethod
@@ -482,6 +493,52 @@ class Store:
                     (run_id, name, to_text(at), definition_sha256),
                 )
                 cur.execute("UPDATE sandboxes SET run_id = ? WHERE name = ?", (run_id, name))
+                budget = definition.budget
+                usage = RunUsage(run_id=run_id, tokens=0, tool_calls=0,
+                                 tokens_allowed=budget.tokens if budget else None,
+                                 tool_calls_allowed=budget.tool_calls if budget else None)  # fmt: skip
+                cur.execute("UPDATE sandboxes SET usage_json = ? WHERE name = ?", (usage.model_dump_json(), name))
+                cur.execute("UPDATE access.sandboxes SET budget_reached = 0 WHERE name = ?", (name,))
+
+    # -- run usage and budgets -------------------------------------------------------------------
+
+    def add_usage(self, name: str, run_id: str, *, tokens: int, tool_calls: int, at: datetime
+                  ) -> tuple[RunUsage, bool] | None:  # fmt: skip
+        """Count an exchange of *run_id* against the live run; None when that run is no longer the live one. True
+        when this reached the budget: then the proxy holds the sandbox's model requests (published at once)."""
+        with self._write() as cur:
+            row = cur.execute("SELECT run_id, usage_json FROM sandboxes WHERE name = ?", (name,)).fetchone()
+            usage = _live_usage(row["usage_json"], row["run_id"]) if row is not None else None
+            if usage is None or usage.run_id != run_id:
+                return None
+            usage = usage.model_copy(update={"tokens": usage.tokens + tokens,
+                                             "tool_calls": usage.tool_calls + tool_calls})  # fmt: skip
+            reached = usage.reached_at is None and usage.over()
+            if reached:
+                usage = usage.model_copy(update={"reached_at": at})
+                cur.execute("UPDATE access.sandboxes SET budget_reached = 1 WHERE name = ?", (name,))
+            cur.execute("UPDATE sandboxes SET usage_json = ? WHERE name = ?", (usage.model_dump_json(), name))
+        if reached:  # only then: counting alone changes nothing the proxy reads
+            self.publish_committed()
+        return usage, reached
+
+    def continue_budget(self, name: str, budget: RunBudget) -> RunUsage:
+        """Allow the live run one more *budget* from what it has used, and let its model requests through again.
+        Raises ``StoreError`` when it is not waiting on its budget."""
+        with self._write(publish=True) as cur:
+            row = cur.execute("SELECT run_id, usage_json FROM sandboxes WHERE name = ?", (name,)).fetchone()
+            usage = _live_usage(row["usage_json"], row["run_id"]) if row is not None else None
+            if usage is None or usage.reached_at is None:
+                raise StoreError(f"sandbox {name!r} is not waiting on its budget")
+            usage = usage.model_copy(update={
+                "tokens_allowed": usage.tokens + budget.tokens if budget.tokens is not None else None,
+                "tool_calls_allowed": usage.tool_calls + budget.tool_calls if budget.tool_calls is not None else None,
+                "reached_at": None,
+                "continued": usage.continued + 1,
+            })  # fmt: skip
+            cur.execute("UPDATE sandboxes SET usage_json = ? WHERE name = ?", (usage.model_dump_json(), name))
+            cur.execute("UPDATE access.sandboxes SET budget_reached = 0 WHERE name = ?", (name,))
+            return usage
 
     # -- requested outcomes (a freeze or shut down kept until the launcher confirms it) --------------
 

@@ -58,6 +58,26 @@ export interface PolicySummary {
   limits: { memory_mib: number; cpus: number; pids: number };
   /** sandbox.yaml's security.freeze_timeout_minutes: a frozen sandbox not resumed by then is shut down. */
   freeze_timeout_minutes: number;
+  /** sandbox.yaml's budget per run (null: the run is counted, never held). */
+  budget: RunBudget | null;
+}
+
+/** A run's budget: tokens (input without cache reads, plus output) and tool calls; at least one is set. */
+export interface RunBudget {
+  tokens: number | null;
+  tool_calls: number | null;
+}
+
+/** The live run's use, counted from the providers' own replies; allowances grow by one budget per Continue. */
+export interface RunUsage {
+  run_id: string;
+  tokens: number;
+  tool_calls: number;
+  tokens_allowed: number | null;
+  tool_calls_allowed: number | null;
+  /** Set while the run is over its budget: the proxy holds inference until the operator continues it. */
+  reached_at: string | null;
+  continued: number;
 }
 
 /** A freeze or shut down the launcher has not confirmed yet; the rest describes its last attempt. */
@@ -87,6 +107,8 @@ export interface SandboxSummary {
   policy: PolicySummary;
   sessions: SessionView[];
   pending_approvals: number;
+  /** The live run's use (null: no run). */
+  usage?: RunUsage | null;
 }
 
 export interface ProjectList {

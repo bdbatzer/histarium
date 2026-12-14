@@ -818,6 +818,13 @@ export class Controller {
     });
   }
 
+  /** Continue a run held at its budget by one more budget (the server asks for a passkey first). */
+  continueBudget(name: string): Promise<void> {
+    return this.run(`budget:${name}`, "Continue failed", async () => {
+      this.replaceSandbox(await this.api.continueBudget(name));
+    });
+  }
+
   /**
    * "New session": first ask the control plane whether the harness's provider works (`ok`, `needs_sign_in`,
    * `unreachable`); only `ok` opens the session at once. Otherwise the provider dialog explains or signs in, and a

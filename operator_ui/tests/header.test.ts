@@ -20,7 +20,7 @@ const sandbox = (state: SandboxState, access: AccessState = "enabled", request: 
   access,
   suspension,
   outcome_request: request,
-  policy: { providers: ["anthropic"], extra_domains: [], secret_rules: [], mcp_tools: [], limits: { memory_mib: 1, cpus: 1, pids: 1 }, freeze_timeout_minutes: 60 },
+  policy: { providers: ["anthropic"], extra_domains: [], secret_rules: [], mcp_tools: [], limits: { memory_mib: 1, cpus: 1, pids: 1 }, freeze_timeout_minutes: 60, budget: null },
   sessions: [],
   pending_approvals: 0,
 });

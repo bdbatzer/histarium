@@ -77,7 +77,10 @@ What still needs a run is listed after the list.
    app.
 9. **Notifications**: optional Web Push (`[web_push]` in `control-plane.toml`, on per browser in Settings) for approval
    needed, turn finished and security stop; generic texts only, and tapping one opens that session's terminal.
-10. **Deploy** (`deploy/`) and the probes (`checks/`).
+10. **Run budgets**: optional `budget` in `sandbox.yaml` (tokens and tool calls per run), counted from the usage each
+   provider reports in its replies; over it, the proxy holds the next model request until the operator continues
+   the run with a passkey. Notified when Web Push is on.
+11. **Deploy** (`deploy/`) and the probes (`checks/`).
 
 The VM acceptance checks (`dev-vm.md`, section 6) passed on 2026-12-12 on a fresh VM: both probes, the control-plane
 split, sign-in for all three providers, freeze and resume, the freeze timeout, secret-rule stops (also across a proxy
@@ -134,8 +137,9 @@ Smaller changes that help on one server too; none needs the multi-user work unde
   links: the sandbox can rewrite an object in place).
 - **One recorder worker per sandbox.** `RunRecorder` has one thread for every sandbox (`runs/recorder.py`); pin each
   sandbox to a worker so its records stay in order and sandboxes stop waiting on each other.
-- **Spend and tool-call budgets.** Per sandbox in `sandbox.yaml`, enforced by the proxy from the `usage` and tool
-  calls it already parses: beyond a budget the next model request is held until the operator continues the session.
+- **Plan usage in the UI.** A read-only line with each provider's own plan limits, asked with the credential the
+  control plane holds: ChatGPT's `wham/usage` (already called by the sign-in check) first; for Claude, check whether
+  the inference-only token may read `/api/oauth/usage`; Google has no known equivalent.
 - **Recording gaps.** Today an exchange the recorder cannot take is forwarded and marked with a `recording_gap`
   event. Decide whether to hold the exchange for a bounded time and then stop the sandbox instead, so the model
   never sees what the record lacks.

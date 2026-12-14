@@ -131,6 +131,18 @@ test("emergency freeze, then Resume continues the same sessions with a passkey",
   expect((await mockState(page)).stopCalls).toEqual([{ route: "security-stop" }, { route: "resume" }]);
 });
 
+test("a run over its budget waits for Continue with a passkey", async ({ page }) => {
+  await openApp(page);
+  await mock(page, "budget-reached");
+  const banner = page.getByRole("region", { name: "Budget reached for web-app" });
+  await expect(banner).toContainText("This run has used 2,104,332 of 2,000,000 tokens, 57 tool calls.");
+  await banner.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Continue web-app past its budget", { exact: false }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Confirm with passkey" }).click();
+  await expect(banner).toHaveCount(0);
+  expect((await mockState(page)).stopCalls).toEqual([{ route: "budget/continue" }]);
+});
+
 test("emergency freeze, then shut down needs step-up and cuts it off; Start then asks for the passkey", async ({ page }) => {
   await openApp(page);
   const head = page.locator("header.sandbox-head");

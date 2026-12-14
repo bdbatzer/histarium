@@ -638,6 +638,15 @@ token. For every request, the proxy:
    refused unless allowed. A body with a repeated JSON key is refused
    before the scan (parsers disagree which value counts), and only the
    request headers the pinned harnesses send are forwarded, by exact name.
+   **Run budgets [Implemented 2026-12-14]** (`budget` in `sandbox.yaml`,
+   `control_plane/tests/test_budgets.py`): the operator counts each recorded
+   exchange's provider-reported tokens and tool calls against the live run.
+   Over the budget, it sets a flag in `access.db`, and the proxy holds the
+   sandbox's next inference request until the operator continues the run with
+   a passkey (bounded wait, then 429). The counts are the providers' own and
+   come from replies the proxy parses, never from anything the sandbox reports;
+   a reply the proxy could not parse counts no tokens. A budget limits cost and
+   runaway loops; it is not a containment control.
    Allowed: tools the harness executes itself (Claude Code's WebFetch is one:
    it fetches through the CONNECT proxy) and provider-run web search
    (Anthropic `web_search_20250305`; OpenAI `web_search` only with
@@ -983,6 +992,7 @@ proxy terminates exactly this TLS connection itself, and only for Antigravity se
     authenticated UI, which tapping the notification opens.
   - At most one notice per kind and session every 30 s and 30 a minute in all;
     beyond that they are dropped. A failed notice is logged and dropped.
+  - A run that reaches its budget is notified (`budget_reached`).
   - Notifications never approve, continue or remove anything: approvals still
     need the UI and a passkey, and expire to deny without a browser.
 - **Pause and Kill Security Semantics [Target]:**

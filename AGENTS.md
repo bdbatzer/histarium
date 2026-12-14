@@ -31,7 +31,7 @@ what is built and what comes next, `docs/developer-guide.md` how to build and te
 
 Built: everything in `docs/roadmap.md`, "Built" (launcher, sandbox image and runner with the three adapters,
 control plane with the privilege split, provider sign-in, freeze and resume, the recorder and replay, the operator
-UI, notifications, deploy, the probes). Next: review and decontamination, then trusted actions and MCP tools.
+UI, notifications, run budgets, deploy, the probes). Next: review and decontamination, then trusted actions and MCP tools.
 
 Treat generated state, virtual environments, caches, `tmp/`, and `worktrees/`
 as non-source artifacts.

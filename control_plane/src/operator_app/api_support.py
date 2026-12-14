@@ -41,6 +41,7 @@ SUPERVISOR_STATUS: dict[str, int] = {
     "harness_not_allowed": 403,
     "unknown_session": 404,
     "session_ended": 410,
+    "not_over_budget": 409,
 }
 RUN_STATUS: dict[str, int] = {
     "unknown_run": 404,

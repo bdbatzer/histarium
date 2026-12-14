@@ -111,6 +111,7 @@ from shared_data.operator_api import (
     FreezeTrigger,
     OutcomeRequest,
     RequestedOutcome,
+    RunUsage,
     SandboxSummary,
     SecurityEvent,
     SecurityEventKind,
@@ -169,6 +170,7 @@ from ..store import (
     OutcomeUnconfirmedError,
     ResumeRefusedError,
     SandboxRecord,
+    StoreError,
     TokenBinding,
 )
 from ..system_alarms import SystemAlarms
@@ -190,6 +192,15 @@ RUN_END_FOR: dict[ShutdownCause, RunEndReason] = {
     ShutdownCause.AFTER_FREEZE: RunEndReason.FROZEN_THEN_SHUT_DOWN,
     ShutdownCause.FREEZE_TIMEOUT: RunEndReason.FROZEN_THEN_TIMED_OUT,
 }
+
+
+def describe_usage(usage: RunUsage) -> str:
+    """"1234567 of 2000000 tokens, 12 tool calls": what was used, against what is allowed where there is a limit."""
+    def part(used: int, allowed: int | None, what: str) -> str:
+        return f"{used} of {allowed} {what}" if allowed is not None else f"{used} {what}"
+
+    return ", ".join((part(usage.tokens, usage.tokens_allowed, "tokens"),
+                      part(usage.tool_calls, usage.tool_calls_allowed, "tool calls")))  # fmt: skip
 
 
 class SupervisorError(RuntimeError):
@@ -620,6 +631,7 @@ class SessionSupervisor:
             policy=policy_summary(definition),
             sessions=tuple(session.view() for session in shown),
             pending_approvals=min(len(pending), 1000),
+            usage=record.usage if record else None,
         )
 
     async def _observed(self, name: str, record: SandboxRecord | None) -> SandboxRecord | None:
@@ -881,6 +893,39 @@ class SessionSupervisor:
         for name, running in list(self._freezes.items()):
             if running is task:
                 del self._freezes[name]
+
+    # -- run usage and budgets -------------------------------------------------------------------
+
+    async def count_usage(self, sandbox: str, run_id: str, *, tokens: int, tool_calls: int) -> None:
+        """Count a recorded exchange against the live run (the RPC's ``deliver``, from the provider's reported usage
+        and the reply's tool calls). Reaching the budget is a ``budget_reached`` event; the proxy then holds the
+        sandbox's model requests until ``continue_budget``."""
+        if tokens == 0 and tool_calls == 0:
+            return
+        at = utc_now()
+        result = await self.store.run(lambda s: s.add_usage(sandbox, run_id, tokens=tokens, tool_calls=tool_calls,
+                                                            at=at))  # fmt: skip
+        if result is None or not result[1]:
+            return
+        usage = result[0]
+        await self.events.emit(sandbox=sandbox, kind=SecurityEventKind.BUDGET_REACHED,
+                               summary=f"The run reached its budget ({describe_usage(usage)}); model requests wait "
+                                       "until the operator continues it")  # fmt: skip
+
+    async def continue_budget(self, name: str) -> SandboxSummary:
+        """The operator's Continue past the budget (the route has verified a passkey step-up). Refused with
+        ``not_over_budget`` when the live run is not waiting on its budget."""
+        record = await self.store.run(lambda s: s.get_sandbox(name))
+        budget = record.definition.budget if record is not None and record.definition is not None else None
+        if record is None or budget is None or record.usage is None or record.usage.reached_at is None:
+            raise SupervisorError("not_over_budget", f"sandbox {name!r} is not waiting on its budget")
+        try:
+            usage = await self.store.run(lambda s: s.continue_budget(name, budget))
+        except StoreError as exc:
+            raise SupervisorError("not_over_budget", str(exc)) from None
+        await self.events.emit(sandbox=name, kind=SecurityEventKind.BUDGET_CONTINUED,
+                               summary=f"The operator continued the run past its budget ({describe_usage(usage)})")
+        return await self.get_sandbox(name)
 
     async def resume(self, name: str, *, expected_cutoff: int, frozen_at: datetime) -> SandboxSummary:
         """The operator's Resume of a frozen sandbox (the route has verified a passkey step-up bound to this freeze:

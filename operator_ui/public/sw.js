@@ -8,6 +8,7 @@ const TEXT = {
   turn_finished: ["Turn finished", "A session finished its turn."],
   turn_failed: ["Turn failed", "A session's turn ended with an error."],
   security_stop: ["Security stop", "A sandbox was frozen."],
+  budget_reached: ["Budget reached", "A run is waiting for you to continue it."],
   test: ["Notifications are on", "Histarium can reach this device."],
 };
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;

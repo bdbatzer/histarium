@@ -84,6 +84,7 @@ from shared_data.control_plane_rpc import (
     RefreshDone,
     RefreshGoogle,
     RpcError,
+    TokenUsage,
 )
 from shared_data.operator_api import AccessState, ProviderCredential, SecurityEventKind
 
@@ -172,6 +173,7 @@ def assemble(held: list[tuple[Reservation, list[bytes]]]) -> tuple[RecordExchang
     request_items: list[ParsedItem] = []
     response_items: list[ParsedItem] = []
     response_model: str | None = None
+    usage: TokenUsage | None = None
     blobs: list[bytes] = []
     for reservation, part_blobs in held:
         part = reservation.request
@@ -184,9 +186,10 @@ def assemble(held: list[tuple[Reservation, list[bytes]]]) -> tuple[RecordExchang
                 items.append(item.model_copy(update=shifted) if shifted else item)  # fmt: skip
         if part.response is not None:
             response_model = part.response.model
+            usage = part.response.usage or usage  # the last part carries it
         blobs.extend(part_blobs)
     request = ParsedRequest.model_construct(**{**dict(first.request), "items": tuple(request_items)})
-    response = (ParsedResponse.model_construct(model=response_model, items=tuple(response_items))
+    response = (ParsedResponse.model_construct(model=response_model, items=tuple(response_items), usage=usage)
                 if response_model is not None else None)  # fmt: skip
     whole = RecordExchange.model_construct(**{**dict(first), "request": request, "response": response, "part": 0,
                                               "parts": 1, "blobs": ()})  # fmt: skip
@@ -430,6 +433,12 @@ class OperatorRpc:
                 del self._sequences[part.sandbox]
                 held = sequence.held
             exchange, all_blobs = assemble(held) if len(held) > 1 else (part, blobs)
+            if exchange.response is not None:  # counted before (and whether or not) it is written into the run
+                usage = exchange.response.usage
+                calls = sum(1 for item in exchange.response.items if item.kind == "tool_call")
+                await self._supervisor.count_usage(part.sandbox, reservation.run_id,
+                                                   tokens=usage.counted if usage is not None else 0,
+                                                   tool_calls=calls)  # fmt: skip
             redact = await self._supervisor.redactor(part.sandbox)
             loop = asyncio.get_running_loop()
             failure: list[str] = []

@@ -1,6 +1,6 @@
 import type { SandboxSummary, SecretRuleSummary } from "../api/types";
 import type { ThemeChoice } from "../state/model";
-import { harnessName, STATE_LABELS } from "../ui/format";
+import { harnessName, STATE_LABELS, usageText } from "../ui/format";
 import { ChevronIcon, GearIcon, HelpIcon } from "../ui/icons";
 import { MenuButton } from "../ui/Menu";
 import { endReasonText, orderRuns, runLabel } from "../ui/runs";
@@ -50,6 +50,26 @@ function Details({ sandbox }: { sandbox: SandboxSummary }) {
         </dd>
         <dt>Freeze timeout</dt>
         <dd>{policy.freeze_timeout_minutes} min: a frozen sandbox not resumed by then is shut down</dd>
+        <dt>Budget per run</dt>
+        <dd>
+          {policy.budget === null
+            ? "none: runs are counted, never held"
+            : [
+                policy.budget.tokens !== null && `${policy.budget.tokens.toLocaleString("en-US")} tokens`,
+                policy.budget.tool_calls !== null && `${policy.budget.tool_calls.toLocaleString("en-US")} tool calls`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+        </dd>
+        {sandbox.usage && (
+          <>
+            <dt>This run</dt>
+            <dd>
+              {usageText(sandbox.usage)}
+              {sandbox.usage.continued > 0 && ` (continued ${sandbox.usage.continued}×)`}
+            </dd>
+          </>
+        )}
       </dl>
     </details>
   );

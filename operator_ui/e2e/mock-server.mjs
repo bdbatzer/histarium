@@ -39,7 +39,7 @@ const policy = (domains) => ({
   providers: ["anthropic", "openai", "google"], extra_domains: domains, secret_rules: [{ name: "aws-key", action: "block" }, { name: "private-key", action: "stop_sandbox" }, { name: "prod-db", action: "warn" }],
   mcp_tools: [],
   limits: { memory_mib: 16384, cpus: 8, pids: 1024 },
-  freeze_timeout_minutes: 60,
+  freeze_timeout_minutes: 60, budget: null,
 });
 const session = (id, sandbox, harness, status, extra = {}) => ({
   session_id: id, sandbox, harness, process_state: "running", harness_status: status, status_reported_at: ago(20),
@@ -495,6 +495,14 @@ async function api(req, res, url) {
       for (const s of sb.sessions) if (s.process_state === "unknown") s.process_state = "running";
       return json(res, 200, sb);
     }
+    if (rest === "budget/continue" && method === "POST") {
+      const u = sb.usage;
+      if (!u?.reached_at) return err(res, 409, "not_over_budget");
+      if (needsStepUp(req, res, `Continue ${sb.name} past its budget: it has used ${u.tokens} of ${u.tokens_allowed} tokens, ${u.tool_calls} tool calls`)) return;
+      S.stopCalls.push({ route: "budget/continue" });
+      sb.usage = { ...u, tokens_allowed: u.tokens + sb.policy.budget.tokens, reached_at: null, continued: u.continued + 1 };
+      return json(res, 200, sb);
+    }
     if (rest === "sessions" && method === "POST") {
       const body = JSON.parse((await readBody(req)).toString() || "{}");
       S.sessionOpens.push(body);
@@ -588,6 +596,14 @@ async function control(req, res, url) {
     S.approvals.push(request);
     broadcast("approvals", { type: "approvals", pending: S.approvals });
     return json(res, 200, request);
+  }
+  if (p === "/__mock/budget-reached") {
+    // The live run of web-app goes over its token budget: the proxy now holds its model requests.
+    const sb = S.sandboxes[0];
+    sb.policy = { ...sb.policy, budget: { tokens: 2000000, tool_calls: null } };
+    sb.usage = { run_id: "run-live", tokens: 2104332, tool_calls: 57, tokens_allowed: 2000000, tool_calls_allowed: null, reached_at: now(), continued: 0 };
+    broadcast("sandbox", { type: "sandbox", sandbox: sb });
+    return json(res, 200, {});
   }
   if (p === "/__mock/run-entry") {
     // The recorder writes a new entry into the live run (a file version, a commit, a subagent starting or ending), now.

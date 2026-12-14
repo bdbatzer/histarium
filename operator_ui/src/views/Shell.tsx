@@ -3,7 +3,7 @@ import { useApp, useController } from "../ui/context";
 import { formatTime } from "../ui/format";
 import { MenuIcon } from "../ui/icons";
 import { AgentGraph } from "./AgentGraph";
-import { ApprovalBanners } from "./ApprovalBanner";
+import { ApprovalBanners, BudgetBanners } from "./ApprovalBanner";
 import { FileChanges } from "./FileChanges";
 import { PlayerBar } from "./Player";
 import { ProviderDialog } from "./ProviderDialog";
@@ -130,6 +130,7 @@ export function Shell() {
         {menuOpen && <div class="scrim" onClick={() => controller.setMenu(false)} aria-hidden="true" />}
         <div class="column">
           <ApprovalBanners />
+          <BudgetBanners />
           <ConnectionLost />
           <SystemAlarms />
           <Main />

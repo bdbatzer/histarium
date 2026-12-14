@@ -13,6 +13,7 @@ from shared_data.operator_api import (
     AccessState,
     HarnessStatus,
     OutcomeRequest,
+    RunUsage,
     SessionProcessState,
     SessionView,
     Suspension,
@@ -33,6 +34,7 @@ class SandboxRecord:
     run_id: str | None = None  # the live run (``runs``), recorded from Start to Shut down
     outcome_request: OutcomeRequest | None = None  # a freeze or shut down the launcher has not confirmed yet
     suspension: Suspension | None = None  # while access is suspended: why it was frozen, and its deadline
+    usage: RunUsage | None = None  # the live run's tokens and tool calls, and its budget
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,7 @@ class TokenCheck:
     status: TokenStatus
     token_hash: str
     binding: TokenBinding | None  # set for every known token, valid or not (to attribute events)
+    budget_reached: bool = False  # its sandbox's live run reached its budget: model requests wait
 
     @property
     def valid(self) -> bool:

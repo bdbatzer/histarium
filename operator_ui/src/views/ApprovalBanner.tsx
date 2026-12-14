@@ -1,5 +1,5 @@
-import type { ApprovalRequest } from "../api/types";
-import { formatCountdown, remainingSeconds, shortId } from "../ui/format";
+import type { ApprovalRequest, SandboxSummary } from "../api/types";
+import { formatCountdown, formatTime, remainingSeconds, shortId, usageText } from "../ui/format";
 import { useApp, useController } from "../ui/context";
 import { useNow } from "../ui/now";
 
@@ -58,6 +58,44 @@ export function ApprovalBanners() {
     <div class="approvals" role="region" aria-label="Pending approvals" aria-live="assertive">
       {pending.map((request) => (
         <Approval key={request.request_id} request={request} />
+      ))}
+    </div>
+  );
+}
+
+/** A run held at its budget: the proxy holds its next model request until the operator continues it (passkey). */
+function Budget({ sandbox }: { sandbox: SandboxSummary }) {
+  const controller = useController();
+  const busy = useApp((s) => Boolean(s.busy[`budget:${sandbox.name}`]));
+  const usage = sandbox.usage!;
+  return (
+    <section class="approval" aria-label={`Budget reached for ${sandbox.name}`}>
+      <div class="approval-head">
+        <strong>BUDGET REACHED</strong>
+        <span>{sandbox.name}</span>
+        <span class="approval-time">since {formatTime(usage.reached_at)}</span>
+      </div>
+      <p class="approval-op">This run has used {usageText(usage)}. Its next model request waits until you continue.</p>
+      <p class="approval-digest">
+        Continue allows one more budget from what it has used. A harness that waited too long may need its turn sent
+        again.
+      </p>
+      <div class="approval-actions">
+        <button type="button" class="btn approve" disabled={busy} onClick={() => void controller.continueBudget(sandbox.name)}>
+          Continue
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function BudgetBanners() {
+  const held = useApp((s) => s.sandboxes.filter((b) => b.usage?.reached_at));
+  if (held.length === 0) return null;
+  return (
+    <div class="approvals" role="region" aria-label="Budgets reached" aria-live="assertive">
+      {held.map((sandbox) => (
+        <Budget key={sandbox.name} sandbox={sandbox} />
       ))}
     </div>
   );
