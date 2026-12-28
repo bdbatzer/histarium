@@ -482,7 +482,8 @@ sudo install -d -m 0755 -o 1000 -g 1000 /srv/histarium/workspaces/demo
 sudo setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/tmp git -C /srv/histarium/workspaces/demo init -q -b main
 ```
 
-(`setpriv`, not `sudo -u`: uid 1000 may have no passwd entry.)
+(`setpriv`, not `sudo -u`: uid 1000 may have no passwd entry.) SHA-1 and SHA-256 repositories both work (`git init --object-format=sha256`); the
+recorder reads the format from the ids the refs name.
 
 Protected paths, mounted read-only over the writable workspace (missing ones get inert placeholders, created as the
 workspace owner): `.git/hooks`, `.git/config`, `.envrc`, `.vscode`, and `.agents`, `.agent`, `_agents`, `_agent`. A

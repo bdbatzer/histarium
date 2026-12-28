@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -307,6 +308,35 @@ def test_commits_are_read_from_a_confined_copy(tmp_path: Path, workspace: Path) 
     assert commits[0].author == "Agent <agent@example.com>" and head == commits[0].id
     assert commits[0].parents == [commits[1].id] and commits[1].parents == []
     assert list(make_config(tmp_path).gitlog_jobs_dir.iterdir()) == []  # the copy is removed
+
+
+def _git(repo_dir: Path, *args: str) -> str:
+    env = {"PATH": os.environ["PATH"], "HOME": str(repo_dir), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "Agent", "GIT_AUTHOR_EMAIL": "agent@example.com",
+           "GIT_COMMITTER_NAME": "Agent", "GIT_COMMITTER_EMAIL": "agent@example.com"}  # fmt: skip
+    return subprocess.run(["git", "-C", str(repo_dir), *args], env=env, check=True, capture_output=True,
+                          text=True).stdout.strip()  # fmt: skip
+
+
+def test_a_sha256_repository_is_read_with_its_object_format(tmp_path: Path, workspace: Path) -> None:
+    _git(workspace, "init", "-q", "-b", "main", "--object-format=sha256")
+    for message in ("first commit", "second commit"):
+        (workspace / "file.txt").write_text(message)
+        _git(workspace, "add", "file.txt")
+        _git(workspace, "commit", "-q", "-m", message)
+    _git(workspace, "pack-refs", "--all")  # the ids now come from packed-refs as well
+    commits, head, reason = _read(tmp_path)
+    assert reason is None, reason
+    assert [c.message.strip() for c in commits] == ["second commit", "first commit"]
+    assert head == _git(workspace, "rev-parse", "HEAD") and len(head) == 64
+    assert commits[0].parents == [commits[1].id]
+
+
+def test_refs_that_mix_object_formats_are_unavailable(tmp_path: Path, workspace: Path) -> None:
+    _repo_with_commit(workspace)  # SHA-1
+    (workspace / ".git" / "refs" / "heads" / "other").write_text("ab" * 32 + "\n")
+    _, _, reason = _read(tmp_path)
+    assert reason == "the repository's references mix SHA-1 and SHA-256 object ids"
 
 
 def test_only_commits_new_since_the_known_ones_stream_in_however_many(tmp_path: Path, workspace: Path) -> None:

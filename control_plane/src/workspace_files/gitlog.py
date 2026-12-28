@@ -12,7 +12,9 @@ includes) into the control plane's own files. So:
    and no repository is refused for its size), into ``<gitlog_jobs_dir>/<job>/repo.git``
    (files 0644, directories 0755: the jobs directory itself, 0750 with group
    ``histarium-gitlog``, is what keeps them from everyone but the git worker).
-   A minimal ``config`` is written there; the workspace's is never read.
+   A minimal ``config`` is written there; the workspace's is never read. Its object format
+   (SHA-1, or SHA-256 with ``extensions.objectformat``) follows the length of the ids the validated refs name;
+   refs that mix both make the log unavailable.
    ``HEAD``, every file under ``refs/`` and every line of ``packed-refs`` are
    then validated strictly (``valid_ref_content``): an object id, or
    ``ref: refs/<name>`` with a plain ref name (no ``..``, no
@@ -68,6 +70,7 @@ FILE_MODE = 0o644  # inside the 0750 jobs directory (group histarium-gitlog): re
 DIR_MODE = 0o755
 NO_REPOSITORY = "no repository in the workspace"
 MINIMAL_CONFIG = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
+SHA256_CONFIG = "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n"
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _REF_NAME = re.compile(r"refs/(?:[A-Za-z0-9_][A-Za-z0-9._-]*/)*[A-Za-z0-9_][A-Za-z0-9._-]*")
 
@@ -123,6 +126,20 @@ def _sanitize_refs(dest: Path) -> str | None:
             if not valid_ref_name(name) or not valid_ref_content(path.read_bytes()):
                 path.unlink()
     return None
+
+
+def _id_lengths(dest: Path) -> set[int]:
+    """The lengths of the object ids the (sanitized) refs name: {40} SHA-1, {64} SHA-256, none yet, or both."""
+    found: set[int] = set()
+    for path in [dest / "HEAD", *(p for p in (dest / "refs").rglob("*") if p.is_file())]:
+        text = path.read_bytes().decode("ascii").strip()
+        if not text.startswith("ref: "):
+            found.add(len(text))
+    packed = dest / "packed-refs"
+    for line in packed.read_bytes().decode("ascii").splitlines() if packed.exists() else []:
+        if line and not line.startswith("#"):
+            found.add(len(line.lstrip("^").split(" ", 1)[0]))
+    return found
 
 
 def _mkdir(path: Path) -> None:
@@ -199,10 +216,13 @@ def _confined_copy(workspace_fd: int, dest: Path, limits: FileSettings) -> str |
                 _copy_tree(sub, dest / name, skip=skip)
             finally:
                 os.close(sub)
-        _write(dest / "config", MINIMAL_CONFIG.encode())
         invalid = _sanitize_refs(dest)
         if invalid is not None:
             return invalid
+        lengths = _id_lengths(dest)
+        if len(lengths) > 1:
+            return "the repository's references mix SHA-1 and SHA-256 object ids"
+        _write(dest / "config", (SHA256_CONFIG if lengths == {64} else MINIMAL_CONFIG).encode())
     finally:
         os.close(git_fd)
     return None
