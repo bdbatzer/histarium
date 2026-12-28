@@ -60,6 +60,8 @@ export interface PolicySummary {
   freeze_timeout_minutes: number;
   /** sandbox.yaml's budget per run (null: the run is counted, never held). */
   budget: RunBudget | null;
+  /** sandbox.yaml's recording.exclude: workspace paths the run recorder neither reads nor watches. */
+  recording_exclude: string[];
 }
 
 /** A run's budget: tokens (input without cache reads, plus output) and tool calls; at least one is set. */

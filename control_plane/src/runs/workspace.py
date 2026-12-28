@@ -225,6 +225,7 @@ class WorkspaceWatcher:
         redact: Redactor,
         alarms: SystemAlarms,
         watch_budget: WatchBudget,
+        exclude: frozenset[str] = frozenset(),
         poll_interval: float = POLL_INTERVAL,
         debounce: float = DEBOUNCE,
         use_inotify: bool = True,
@@ -236,6 +237,7 @@ class WorkspaceWatcher:
         self.folder = folder
         self.redact = redact
         self.alarms = alarms
+        self.exclude = exclude  # recording.exclude: paths the walk skips (neither recorded nor watched)
         self._commit_baseline = False  # the run's first commit observation (HEAD at the start) is stored
         self._staged = False  # a walk is under way: commit_staging holds commits not yet recorded
         self._refs_seen: str | None = None  # the refs fingerprint of the latest file scan
@@ -492,7 +494,7 @@ class WorkspaceWatcher:
         """Compare the walk with the stored file list, both in path order, one path at a time, and queue what
         changed in batches; wait until every batch is written (the next scan reads the list they update)."""
         root = run_dir(self.config.runs_dir, self.sandbox, self.run_id)
-        walk = Walk(fd, on_dir=self._watch_dir)
+        walk = Walk(fd, skip_paths=self.exclude, on_dir=self._watch_dir)
         batch = _Batch()
         last: Future[None] | None = None
 

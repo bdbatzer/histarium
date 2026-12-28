@@ -1,22 +1,19 @@
 """``python -m histarium_launcher check [NAME]``: validate the definitions and print each one's effective policy.
 
-Run as root on the host (``sudo /opt/histarium/launcher/.venv/bin/python -P -m histarium_launcher check``). It
-checks the launcher config and host layout, then reads every ``<definitions_root>/<name>/sandbox.yaml``
-(or just NAME) exactly as a start would (``mounts.read_definition``: ownership, mode, ``O_NOFOLLOW``, strict
-schema, the workspace on disk, no workspace shared with another valid definition) and prints, per sandbox,
-in plain terms: the workspace path, the harnesses and the providers and endpoints they allow, the extra
-domains, the secret rules (names and actions, never matchers), the MCP tools, the limits, the freeze timeout,
-the git identity, the image, the definition digest the control plane records with every run and the file's sha256 (the
-container label). Each definitions folder must carry the standard ``.dockerignore`` (from
-``launcher/examples/sandbox-template/``) that keeps ``sandbox.yaml`` out of the image build context; a
-missing one, or one that does not exclude ``sandbox.yaml``, is an error. Last, whether the definitions root
-is a git repository and whether its working tree has uncommitted changes (``docs/admin-guide.md``,
-section 7.3).
+Run as root on the host (``sudo /opt/histarium/launcher/.venv/bin/python -P -m histarium_launcher check``). It checks
+the launcher config and host layout, then reads every ``<definitions_root>/<name>/sandbox.yaml`` (or just NAME) exactly
+as a start would (``mounts.read_definition``: ownership, mode, ``O_NOFOLLOW``, strict schema, the workspace on disk, no
+workspace shared with another valid definition) and prints, per sandbox, in plain terms: the workspace path, the
+harnesses and the providers and endpoints they allow, the extra domains, the secret rules (names and actions, never
+matchers), the MCP tools, the limits, the freeze timeout, the budget, the paths the recorder leaves out, the git
+identity, the image, the definition digest the control plane records with every run and the file's sha256 (the container
+label). Each definitions folder must carry the standard ``.dockerignore`` (from ``launcher/examples/sandbox-template/``)
+that keeps ``sandbox.yaml`` out of the image build context; a missing one, or one that does not exclude
+``sandbox.yaml``, is an error. Last, whether the definitions root is a git repository and whether its working tree has
+uncommitted changes (``docs/admin-guide.md``, section 7.3).
 
-Exit status: 0 when everything is valid, 1 when any definition is invalid or a ``.dockerignore`` is missing
-or wrong (the exact error is printed), 2 when the config or host layout is wrong. Nothing is changed on
-disk or in Docker.
-"""
+Exit status: 0 when everything is valid, 1 when any definition is invalid or a ``.dockerignore`` is missing or wrong
+(the exact error is printed), 2 when the config or host layout is wrong. Nothing is changed on disk or in Docker."""
 
 from __future__ import annotations
 
@@ -61,6 +58,9 @@ def _rows(definition: ProjectDefinition, config: LauncherConfig, file_sha256: st
     ]
     limits = definition.limits
     identity = definition.git_identity
+    budget = definition.budget
+    budget_parts = [f"{budget.tokens} tokens" if budget and budget.tokens else "",
+                    f"{budget.tool_calls} tool calls" if budget and budget.tool_calls else ""]  # fmt: skip
     return [
         ("definition", [str(Path(config.definitions_root) / definition.name / DEFINITION_FILENAME)]),
         ("digest", [f"{definition_digest(definition)} (recorded with every run)"]),
@@ -75,6 +75,10 @@ def _rows(definition: ProjectDefinition, config: LauncherConfig, file_sha256: st
         ("limits", [f"memory {limits.memory_mib} MiB, {limits.cpus:g} CPUs, {limits.pids} processes"]),
         ("freeze timeout", [f"{definition.security.freeze_timeout_minutes} min: a frozen sandbox not resumed by then "
                             "is shut down"]),
+        ("budget", [", ".join(p for p in budget_parts if p) + " per run, then held until the operator continues"]
+         if budget else ["none: runs are counted, never held"]),
+        ("not recorded", [", ".join(definition.recording.exclude) + " (the run recorder neither reads nor watches "
+                          "them)"] if definition.recording else ["nothing: every workspace file is recorded"]),
         ("git identity", [f"{identity.name} <{identity.email}>"] if identity
          else ["none: git in the sandbox guesses an identity or refuses to commit"]),
     ]  # fmt: skip

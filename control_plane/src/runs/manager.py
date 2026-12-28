@@ -118,14 +118,15 @@ class RunManager:
     async def begin(self, sandbox: str, run_id: str) -> None:
         await asyncio.to_thread(create_run, self.config.runs_dir, sandbox, run_id)
 
-    def watch(self, sandbox: str, run_id: str, folder: str, redact: Redactor) -> None:
+    def watch(self, sandbox: str, run_id: str, folder: str, redact: Redactor, *,
+              exclude: frozenset[str] = frozenset()) -> None:  # fmt: skip
         old = self.watchers.pop(sandbox, None)
         if old is not None:
             asyncio.ensure_future(old.stop())
         fast = self.poll_interval is not None
         watcher = WorkspaceWatcher(
             self.config, self.recorder, sandbox=sandbox, run_id=run_id, folder=folder, redact=redact,
-            alarms=self.alarms, watch_budget=self.watch_budget, use_inotify=self.use_inotify,
+            alarms=self.alarms, watch_budget=self.watch_budget, exclude=exclude, use_inotify=self.use_inotify,
             poll_interval=self.poll_interval or 1.0,
             debounce=0.05 if fast else 0.3,
         )  # fmt: skip

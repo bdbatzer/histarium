@@ -72,7 +72,8 @@ What still needs a run is listed after the list.
    replies held across a freeze.
 7. **Recorder and replay**: runs, the recorder (model traffic parsed in the proxy, file versions, commits, hooks,
    security decisions; subagents inferred for all three harnesses), the player, File changes, Commits, the agent graph
-   and past runs.
+   and past runs. `recording.exclude` in `sandbox.yaml` leaves generated data out of the record; SHA-1 and SHA-256
+   workspaces.
 8. **Operator UI** (`operator_ui/`): desktop and phone layouts, the phone key bar and touch layer, installable as a web
    app.
 9. **Notifications**: optional Web Push (`[web_push]` in `control-plane.toml`, on per browser in Settings) for approval

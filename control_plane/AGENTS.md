@@ -698,6 +698,10 @@ subscription; any other failure is logged and the notice dropped. `POST /api/not
 notice to the signed-in passkey's browsers (502 `push_not_delivered` if none took it). Nothing waits on a notice and
 none approves anything.
 
+**Excluded paths.** `recording.exclude` (`RecordingSettings.paths`) is passed from the definition at Start to the
+`WorkspaceWatcher`, whose `Walk(skip_paths=...)` neither yields nor descends them: no versions, no inotify watches, not
+counted as unlisted. Excluded files that the agents commit still show up in commits.
+
 **Run budgets.** `budget` in `sandbox.yaml` (`RunBudget`: tokens and/or tool calls). The proxy parses each reply's
 provider-reported usage (`observability/proxy_activity.py`: `anthropic_usage`, `openai_usage`, `google_usage`) and
 sends it on the last `RecordExchange` part (`TokenUsage`); `OperatorRpc.deliver` counts every complete exchange

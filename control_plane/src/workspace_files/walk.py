@@ -156,13 +156,16 @@ class Walk:
     """Every regular file and symlink below *top_fd*, in path order (directories are descended, not yielded)."""
 
     def __init__(self, top_fd: int, *, skip_top: frozenset[str] = frozenset({".git"}),
-                 max_open: int = MAX_OPEN_DIRS,
+                 skip_paths: frozenset[str] = frozenset(), max_open: int = MAX_OPEN_DIRS,
                  on_dir: Callable[[int, bytes], None] | None = None) -> None:  # fmt: skip
         """*on_dir* is called with each directory's open descriptor and real relative path (``b""``: the top) right
-        after it is listed, while the walk holds it open (the watcher adds its inotify watch through it)."""
+        after it is listed, while the walk holds it open (the watcher adds its inotify watch through it).
+        *skip_paths*: relative paths (``data``, ``runs/cache``) neither yielded nor descended, nor counted as
+        unlisted (the definition's ``recording.exclude``)."""
         self.listing = Listing()
         self._top_fd = top_fd
         self._skip_top = skip_top
+        self._skip_paths = skip_paths
         self._max_open = max_open
         self._on_dir = on_dir
 
@@ -231,6 +234,8 @@ class Walk:
                     continue
                 listing.escaped += 1
             path = f"{prefix}{shown}"
+            if path in self._skip_paths:
+                continue
             if len(path) > WORKSPACE_PATH_MAX_LENGTH or len(shown.encode("utf-8")) > 255:
                 listing.too_long += 1  # cannot be named in the API; a deeper tree below it is not walked
                 continue

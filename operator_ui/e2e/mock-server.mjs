@@ -39,7 +39,7 @@ const policy = (domains) => ({
   providers: ["anthropic", "openai", "google"], extra_domains: domains, secret_rules: [{ name: "aws-key", action: "block" }, { name: "private-key", action: "stop_sandbox" }, { name: "prod-db", action: "warn" }],
   mcp_tools: [],
   limits: { memory_mib: 16384, cpus: 8, pids: 1024 },
-  freeze_timeout_minutes: 60, budget: null,
+  freeze_timeout_minutes: 60, budget: null, recording_exclude: [],
 });
 const session = (id, sandbox, harness, status, extra = {}) => ({
   session_id: id, sandbox, harness, process_state: "running", harness_status: status, status_reported_at: ago(20),

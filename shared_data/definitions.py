@@ -23,6 +23,7 @@ limits: {memory_mib: 8192, cpus: 4, pids: 1024}
 security: {freeze_timeout_minutes: 60}  # required: a frozen sandbox not resumed by then is shut down
 git_identity: {name: Fish Finder Agents, email: agents@example.com}   # optional; GIT_AUTHOR_* and
                                                                      # GIT_COMMITTER_* in every session
+recording: {exclude: [data/, checkpoints/]}  # optional; workspace paths the run recorder leaves out
 ```
 
 Rules enforced here, in the model rather than by convention:
@@ -481,6 +482,42 @@ class RunBudget(ContractModel):
         return self
 
 
+MAX_RECORDING_EXCLUDES = 32
+RECORDING_EXCLUDE_PATTERN = r"^[A-Za-z0-9._-]{1,128}(?:/[A-Za-z0-9._-]{1,128}){0,15}/?$"
+
+
+class RecordingSettings(ContractModel):
+    """``recording``: workspace paths the run recorder does not record (generated data, checkpoints, caches).
+
+    Each entry names a file or a directory relative to the workspace (``data/``, ``.venv/``, ``runs/cache``); a
+    directory's whole tree is left out. The recorder neither reads nor watches what is excluded, so its versions
+    are not in the run's record: an agent's writes there are seen only through its recorded tool calls. Plain
+    paths only: no globs, no ``.`` or ``..`` segments, and nothing in ``.git`` (its commits are always read). Defined here, on the
+    host: a ``.gitignore`` in the workspace is written by the agents and is not consulted.
+    """
+
+    exclude: tuple[Annotated[str, StringConstraints(pattern=RECORDING_EXCLUDE_PATTERN, max_length=1024)], ...] = (
+        Field(min_length=1, max_length=MAX_RECORDING_EXCLUDES)
+    )
+
+    @field_validator("exclude")
+    @classmethod
+    def _unique(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for path in value:
+            parts = path.rstrip("/").split("/")
+            if any(part in {".", ".."} for part in parts):
+                raise ValueError(f"excluded path {path!r}: no '.' or '..' segments")
+            if parts[0] == ".git":
+                raise ValueError(f"excluded path {path!r}: .git is always read (the run's commits)")
+        _require_unique((path.rstrip("/") for path in value), "excluded path")
+        return value
+
+    @property
+    def paths(self) -> frozenset[str]:
+        """The excluded paths without a trailing slash, as the workspace walk names them."""
+        return frozenset(path.rstrip("/") for path in self.exclude)
+
+
 class GitIdentity(ContractModel):
     """The author and committer git uses in every harness session (``GIT_AUTHOR_*`` and ``GIT_COMMITTER_*``).
 
@@ -546,6 +583,7 @@ class ProjectDefinition(ContractModel):
     limits: SandboxLimits = Field(default_factory=SandboxLimits)
     security: SandboxSecurity
     budget: RunBudget | None = None
+    recording: RecordingSettings | None = None
     git_identity: GitIdentity | None = None
 
     @field_validator("harnesses")

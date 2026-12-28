@@ -61,6 +61,10 @@ function Details({ sandbox }: { sandbox: SandboxSummary }) {
                 .filter(Boolean)
                 .join(", ")}
         </dd>
+        <dt>Not recorded</dt>
+        <dd class="mono">
+          {policy.recording_exclude.length === 0 ? "nothing: every workspace file is recorded" : list(policy.recording_exclude)}
+        </dd>
         {sandbox.usage && (
           <>
             <dt>This run</dt>

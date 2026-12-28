@@ -1150,7 +1150,13 @@ absence of every hidden attack in arbitrary code or content.
 **Built so far:** the run recorder keeps every version of every changed
 workspace file and every commit seen during a run (redacted, content-addressed,
 sealed when the run ends), and the operator UI shows a run's file changes and
-commits at any time in the run. This shows what changed; it
+commits at any time in the run. The exception is `recording.exclude` in
+`sandbox.yaml` (generated data, environments, checkpoints): those paths are
+neither read nor watched, so what an agent writes there is a blind spot in the
+record, seen only through its recorded tool calls (a script kept in an
+excluded folder and run from there is recorded as the command, not its text).
+Agents cannot change the list (`.gitignore` is not consulted), and excluded
+content still needs decontamination before anything uses it. This shows what changed; it
 releases nothing: there is no acceptance or export of a snapshot, no artifact checks, and the live workspace stays
 untrusted. Review and decontamination (roadmap, "Next") is where acceptance belongs.
 

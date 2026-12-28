@@ -194,6 +194,11 @@ RUN_END_FOR: dict[ShutdownCause, RunEndReason] = {
 }
 
 
+def _excluded(definition: ProjectDefinition) -> frozenset[str]:
+    """The workspace paths the run recorder leaves out (``recording.exclude``)."""
+    return definition.recording.paths if definition.recording is not None else frozenset()
+
+
 def describe_usage(usage: RunUsage) -> str:
     """"1234567 of 2000000 tokens, 12 tool calls": what was used, against what is allowed where there is a limit."""
     def part(used: int, allowed: int | None, what: str) -> str:
@@ -542,7 +547,7 @@ class SessionSupervisor:
                 self._watch(record.name)  # a suspended sandbox's events are watched again only after Resume
             if state is SandboxState.RUNNING and record.run_id is not None and record.definition is not None:
                 self.runs.watch(record.name, record.run_id, record.definition.workspace,
-                                await self.redactor(record.name))  # fmt: skip
+                                await self.redactor(record.name), exclude=_excluded(record.definition))  # fmt: skip
             elif state in (SandboxState.STOPPED, SandboxState.ABSENT):
                 await self._end_live_sessions(record.name, "sandbox not running")
                 await self.runs.end(record.name, RunEndReason.SANDBOX_GONE)
@@ -764,7 +769,8 @@ class SessionSupervisor:
                     summary=f"{name} started again after a security stop, confirmed by the operator with a passkey; "
                     "the earlier tokens stay revoked and new sessions get new ones",
                 )  # fmt: skip
-            self.runs.watch(name, run_id, definition.workspace, await self.redactor(name))
+            self.runs.watch(name, run_id, definition.workspace, await self.redactor(name),
+                            exclude=_excluded(definition))  # fmt: skip
             listing = await self._wait_for_runner(name)
             live = await self.store.run(lambda s: s.list_sessions(name, live_only=True))
             running = {i.session_id for i in listing.sessions if i.state is RunnerSessionState.RUNNING}

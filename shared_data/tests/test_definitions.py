@@ -477,3 +477,23 @@ def test_lookarounds_nested_in_a_lookbehind_count_on_both_sides() -> None:
     assert regex_reach(r"x(?<=x(?=SECRET))")[1] >= 7  # type: ignore[index]
     assert regex_reach(r"a(?=bc(?<=abcd))")[0] >= 1  # type: ignore[index]
     assert regex_reach(r"ab(?=c(?<=xyzabc))")[0] >= 3  # type: ignore[index]
+
+
+def test_recording_excludes_are_plain_workspace_paths() -> None:
+    definition = _load(recording={"exclude": ["data/", ".venv", "runs/cache"]})
+    assert definition.recording is not None
+    assert definition.recording.paths == frozenset({"data", ".venv", "runs/cache"})
+
+
+@pytest.mark.parametrize("path", ["/data", "data/../x", "./data", "..", ".git", ".git/objects", "data/*",
+                                  "data//x", "", "a b"])  # fmt: skip
+def test_recording_exclude_rejections(path: str) -> None:
+    with pytest.raises(ValidationError):
+        _load(recording={"exclude": [path]})
+
+
+def test_recording_excludes_are_unique_and_not_empty() -> None:
+    with pytest.raises(ValidationError, match="excluded path"):
+        _load(recording={"exclude": ["data", "data/"]})
+    with pytest.raises(ValidationError):
+        _load(recording={"exclude": []})

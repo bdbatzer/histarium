@@ -30,7 +30,7 @@ const sandbox = (name: string, sessions: SessionView[] = []): SandboxSummary => 
   access: "enabled",
   suspension: null,
   outcome_request: null,
-  policy: { providers: ["openai"], extra_domains: [], secret_rules: [], mcp_tools: [], limits: { memory_mib: 1, cpus: 1, pids: 1 }, freeze_timeout_minutes: 60, budget: null },
+  policy: { providers: ["openai"], extra_domains: [], secret_rules: [], mcp_tools: [], limits: { memory_mib: 1, cpus: 1, pids: 1 }, freeze_timeout_minutes: 60, budget: null, recording_exclude: [] },
   sessions,
   pending_approvals: 0,
 });

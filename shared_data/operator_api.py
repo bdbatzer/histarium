@@ -114,6 +114,7 @@ class PolicySummary(ContractModel):
     limits: SandboxLimits
     freeze_timeout_minutes: Annotated[int, Field(ge=1, le=FREEZE_TIMEOUT_MAX_MINUTES)]  # set only by sandbox.yaml
     budget: RunBudget | None = None
+    recording_exclude: tuple[str, ...] = Field(default=(), max_length=32)  # paths the run recorder leaves out
 
 
 def policy_summary(definition: ProjectDefinition) -> PolicySummary:
@@ -131,6 +132,7 @@ def policy_summary(definition: ProjectDefinition) -> PolicySummary:
         limits=definition.limits,
         freeze_timeout_minutes=definition.security.freeze_timeout_minutes,
         budget=definition.budget,
+        recording_exclude=definition.recording.exclude if definition.recording is not None else (),
     )
 
 

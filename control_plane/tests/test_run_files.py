@@ -41,7 +41,7 @@ AGENT = "a" * 32
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, *, use_inotify: bool = False) -> None:
+    def __init__(self, tmp_path: Path, *, use_inotify: bool = False, exclude: frozenset[str] = frozenset()) -> None:
         self.config = make_config(tmp_path)
         self.workspace = self.config.workspace_root / "alpha"
         self.workspace.mkdir(parents=True)
@@ -51,7 +51,7 @@ class Harness:
         self.watcher = WorkspaceWatcher(
             self.config, self.recorder, sandbox="alpha", run_id=RUN, folder="alpha",
             redact=Redactor(literals=["hunter2-secret"]), alarms=self.alarms, watch_budget=WatchBudget(100_000),
-            poll_interval=0.05, debounce=0.02, use_inotify=use_inotify,
+            poll_interval=0.05, debounce=0.02, use_inotify=use_inotify, exclude=exclude,
         )  # fmt: skip
 
     def db(self) -> RunDb:
@@ -139,6 +139,34 @@ async def test_file_versions_and_attribution(ws: Harness) -> None:
     await ws.settle()
     last = ws.entries(EntryKind.FILE_VERSION)[-1].payload
     assert last.path == "a.txt" and last.previous_hash == a.content_hash  # type: ignore[union-attr]
+
+
+async def test_excluded_paths_are_neither_recorded_nor_watched(tmp_path: Path) -> None:
+    ws = Harness(tmp_path, use_inotify=True, exclude=frozenset({"data", "runs/cache", "big.bin"}))
+    (ws.workspace / "data" / "deep").mkdir(parents=True)
+    (ws.workspace / "data" / "deep" / "x.npy").write_bytes(b"at the start")
+    ws.watcher.start()
+    try:
+        await ws.settle()
+        (ws.workspace / "data" / "deep" / "y.npy").write_bytes(b"\x00" * 1000)
+        (ws.workspace / "runs" / "cache").mkdir(parents=True)
+        (ws.workspace / "runs" / "cache" / "c.bin").write_bytes(b"cached")
+        (ws.workspace / "runs" / "log.txt").write_text("kept\n")  # beside an excluded directory: recorded
+        (ws.workspace / "big.bin").write_bytes(b"big")
+        (ws.workspace / "database.txt").write_text("a name that starts like an excluded one\n")
+        await ws.settle()
+        paths = {e.payload.path for e in ws.entries(EntryKind.FILE_VERSION)}  # type: ignore[union-attr]
+        assert paths == {"runs/log.txt", "database.txt"}
+        db = ws.db()
+        try:
+            stored = {row["path"] for row in db.all("SELECT path FROM files")}
+        finally:
+            db.close()
+        assert not any(p == "big.bin" or p.startswith(("data/", "runs/cache/")) for p in stored)
+        assert not any(w.split(b"/")[0] == b"data" or w.startswith(b"runs/cache") for w in ws.watcher._watched)  # noqa: SLF001
+        assert ws.alarms.active() == ()
+    finally:
+        await ws.close()
 
 
 async def test_a_restarted_watcher_continues_from_the_recorded_state(tmp_path: Path) -> None:
